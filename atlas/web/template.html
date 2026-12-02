@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Valheim — Traveller's Atlas</title>
+<style>
+__STYLE__
+</style>
+</head>
+<body>
+
+<svg id="map" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Hand-drawn map of the Valheim world" viewBox="__INITIAL__">
+  <defs>__PATTERNS__</defs>
+  <rect id="waterBase" fill="#b0cbd2"/>
+  <rect id="water" fill="url(#pat-ocean)"/>
+  <g id="land">__LAND__</g>
+  <g id="markers">__MARKERS__</g>
+  <g id="markerLayer"></g>
+  <path id="draftShape"/>
+  <path id="draftPoints"/>
+</svg>
+
+<details id="legend" class="panel" open>
+  <summary><h1>VALHEIM · NO MAP</h1></summary>
+  <small>Field atlas · islands: __COUNT__</small>
+  __LEGEND__
+  <div id="markerLegend"></div>
+</details>
+
+<svg id="compass" viewBox="0 0 100 100" aria-label="North is up">
+  <g stroke="#36535c" fill="#36535c">
+    <path d="M50 17 L42 47 L50 40 L58 47Z"/>
+    <path d="M50 40 V80 M20 47 H80" stroke-width="1.5"/>
+    <g stroke="none" text-anchor="middle" font-size="13" font-weight="700">
+      <text x="50" y="13">N</text><text x="50" y="96">S</text><text x="10" y="51">W</text><text x="90" y="51">E</text>
+    </g>
+  </g>
+</svg>
+
+<div id="help">Wheel — zoom · drag — pan · double click — new marker · right click — edit</div>
+<div id="status"></div>
+
+<div id="tools" class="panel">
+  <button class="zoom" id="minus" title="Zoom out">−</button>
+  <button class="zoom" id="plus" title="Zoom in">+</button>
+  <button id="fit">Whole map</button>
+  <button id="home">Home</button>
+  <button id="add" aria-pressed="false">+ Marker</button>
+  <button id="toggle">Markers</button>
+  <button id="filters" aria-expanded="false">Filters</button>
+  <button id="draw" aria-expanded="false">Draw</button>
+  <button id="reload">Reload</button>
+</div>
+
+<aside id="filterPanel" class="panel" hidden>
+  <h2>Show markers</h2>
+  <div id="filterList"></div>
+  <label><input id="hideDone" type="checkbox"> Hide completed</label>
+</aside>
+
+<aside id="drawPanel" class="panel" hidden>
+  <h2>Draw the map</h2>
+  <div class="row">
+    <select id="drawArea" aria-label="Area"></select>
+    <button id="areaNew">New</button>
+    <button id="areaRename">Rename</button>
+    <button id="areaDelete">Delete</button>
+  </div>
+  <div class="row">
+    <button data-tool="island" aria-pressed="false">Island</button>
+    <button data-tool="region" aria-pressed="false">Region</button>
+    <button data-tool="marker" aria-pressed="false">Marker</button>
+    <button data-tool="edit" aria-pressed="false">Edit</button>
+    <button data-tool="erase" aria-pressed="false">Erase</button>
+  </div>
+  <select id="drawBiome" aria-label="Biome"></select>
+  <input id="drawName" type="text" maxlength="80" autocomplete="off" placeholder="Island name (optional)">
+  <small id="drawHint"></small>
+  <div class="row">
+    <button id="drawUndo" title="Ctrl+Z">Undo</button>
+    <button id="drawRedo" title="Ctrl+Y">Redo</button>
+    <button id="drawCancel" title="Esc">Cancel</button>
+    <button id="drawFinish" title="Enter">Finish</button>
+  </div>
+</aside>
+
+<div id="saveState" role="status" hidden><span id="saveMessage"></span><button id="retrySave" hidden>Retry</button></div>
+
+<dialog id="markerDialog">
+  <form id="markerForm">
+    <h2 id="dialogTitle">New marker</h2>
+    <label for="markerKind">Kind</label>
+    <select id="markerKind"></select>
+    <div id="newKind" hidden>
+      <input id="kindLabel" type="text" maxlength="40" autocomplete="off" placeholder="Name of the new kind" aria-label="Name of the new kind">
+      <input id="kindIcon" type="text" maxlength="8" autocomplete="off" placeholder="Icon 🙂" aria-label="Icon of the new kind">
+    </div>
+    <label for="markerName">Label</label>
+    <input id="markerName" type="text" maxlength="120" required autocomplete="off" placeholder="e.g. Burial Chambers">
+    <label id="markerDoneRow"><input id="markerDone" type="checkbox"> Completed / cleared</label>
+    <small id="dialogPosition"></small>
+    <div class="actions">
+      <button id="deleteMarker" type="button" hidden>Delete</button>
+      <button id="cancelMarker" type="button">Cancel</button>
+      <button id="saveMarker" type="submit">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<script>window.ATLAS = __CONFIG__;</script>
+<script>
+__SCRIPT__
+</script>
+</body>
+</html>
