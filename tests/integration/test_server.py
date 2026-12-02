@@ -5,6 +5,7 @@ import io
 import json
 import re
 import threading
+import urllib.request
 from unittest import mock
 
 from atlas import server as server_module
@@ -205,6 +206,23 @@ class ServeTest(TempDirCase):
                 mock.patch.object(AtlasServer, 'serve_forever', side_effect=KeyboardInterrupt):
             serve(world, open_browser=False)
         self.assertTrue(world.is_dir())
+
+    def test_own_window_decides_how_long_the_server_lives(self):
+        seen = []
+
+        def window(url):
+            with urllib.request.urlopen(url, timeout=5) as response:
+                seen.append((url, response.status))
+
+        with mock.patch.object(server_module.webbrowser, 'open') as open_browser, contextlib.redirect_stdout(io.StringIO()):
+            serve(self.tmp / 'world', window=window)  # returns once the window is closed
+            with self.assertRaises(RuntimeError):
+                serve(self.tmp / 'world', window=mock.Mock(side_effect=RuntimeError('no window')))
+        (url, status), = seen
+        self.assertEqual(status, 200)
+        open_browser.assert_not_called()
+        with self.assertRaises(OSError):
+            urllib.request.urlopen(url, timeout=5)  # the server is gone
 
     def test_no_browser_and_fixed_port(self):
         with AtlasServer(0, self.tmp) as probe:

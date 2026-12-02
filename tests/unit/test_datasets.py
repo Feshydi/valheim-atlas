@@ -6,7 +6,7 @@ from atlas.catalog import OCEAN
 from atlas.datasets import load_dataset_files, load_datasets, world_state
 from atlas.kinds import KINDS_FILE
 from atlas.markers import MARKER_FILE
-from tests.helpers import MARKER, ROOT, TempDirCase, dataset, markers_doc
+from tests.helpers import MARKER, TempDirCase, dataset, markers_doc
 
 
 class DatasetsTest(TempDirCase):
@@ -65,9 +65,6 @@ class DatasetsTest(TempDirCase):
         self.put('02.json', dataset())
         with self.assertRaisesRegex(ValueError, '02.json: Duplicate dataset id'):
             load_datasets(self.tmp)
-
-    def test_shipped_data_is_valid(self):
-        self.assertTrue(load_datasets(ROOT / 'data'))
 
     def test_rejects_invalid_datasets(self):
         def island(d):

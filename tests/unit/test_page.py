@@ -1,5 +1,7 @@
 """Building the HTML page."""
+import re
 import unittest
+from urllib.parse import unquote
 
 from atlas.catalog import BIOMES, KIND_GROUPS, OCEAN
 from atlas.page import build_page, error_page
@@ -25,6 +27,10 @@ class PageTest(unittest.TestCase):
         self.assertIn('#map {', page)
         self.assertIn('function paint()', page)
         self.assertTrue(page.startswith('<!doctype html>'))
+
+    def test_icon_is_inlined_without_breaking_the_tag(self):
+        href = re.search(r'<link rel="icon" href="data:image/svg\+xml,([^"]+)">', build_page([dataset()], []))[1]
+        self.assertTrue(unquote(href).startswith('<svg ') and not re.search(r'[<>\s]', href))
 
     def test_every_dataset_is_an_area_for_the_editor(self):
         config = page_config(build_page([dataset(), drawing(DRAWN_ISLAND)], [], live=True))

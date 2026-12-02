@@ -406,10 +406,16 @@
       && $('#kindLabel').validationMessage === 'Not saved: network down');
     window.fetch = realFetch;
     fire($('#kindLabel'), new Event('input'));
+    const before = personal.length;
+    form.requestSubmit();
     form.requestSubmit();
     await until(() => !dialog.open);
     await idle();
     const marker = personal[personal.length - 1];
+    check('a second Enter while the kind is being saved adds nothing', personal.length === before + 1
+      && Object.keys(customKinds).join() === 'custom_1' && !editor.busy);
+    check('a kind named like a built-in property is just an unknown kind', kindOf('constructor').join() === 'constructor,📍'
+      && kindOf('__proto__')[1] === '📍');
     check('the new kind is saved and used at once', !dialog.open && customKinds.custom_1.join() === 'Amber,🟡'
       && marker.kind === 'custom_1' && marker.label === 'Amber vein'
       && userMarker(marker.id).querySelector('title').textContent === 'Amber vein · Amber'
