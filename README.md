@@ -1,65 +1,44 @@
-# Valheim No Map — Field Atlas
+# Valheim Atlas
 
-A local hand-drawn map for playing Valheim without the in-game map. You draw the lands you have discovered right in the browser or describe them in JSON files, and the atlas shows them in the browser: islands, biomes, key locations and your personal markers.
+A hand-drawn map for playing Valheim without the in-game map. You draw the lands you have discovered as you find them — islands, biomes, mountains, the places that matter — and mark whatever you want to come back to. Keep one map for each Valheim world you play.
 
-The atlas does not read the seed, save files or in-game coordinates — the map contains only what you enter yourself. It works offline and needs no extra packages.
+The atlas does not read the seed, save files or in-game coordinates: the map holds only what you put on it. It works offline.
 
-## Running
+![The map of a world](docs/map.png)
 
-You need Python 3.9 or newer and a modern browser.
+## Download
 
-1. Open a terminal in the project folder.
-2. Run `python map.py` (Windows: `py map.py`; macOS/Linux: `python3 map.py`).
-3. A browser opens with the map. If it does not, copy the `http://127.0.0.1:...` address from the terminal.
-4. To stop the server, press Ctrl+C in the terminal.
+On Windows 10 or 11, download **`ValheimAtlas.exe`** from the [latest release](https://github.com/Feshydi/valheim-atlas/releases/latest) and run it. There is nothing to install. It opens in a window of its own; closing the window closes the atlas.
 
-Keep the terminal open while you use the map. The server listens on `127.0.0.1` only, so it is reachable from this computer alone.
+The first time, Windows SmartScreen may warn that the program is not signed: choose "More info", then "Run anyway".
 
-### As an application
-
-`ValheimAtlas.exe` is the same atlas in one file: it needs no Python and opens in a window of its own instead of a browser. Closing the window stops it.
-
-- **The window** is drawn by WebView2, the web view that comes with Windows 10 and 11.
-- **The worlds** are the same folders the script uses, described below.
-- **What the window caches** goes to `%LOCALAPPDATA%\ValheimAtlas\window`, which is emptied when the window is closed.
-- **Building it:** `python -m pip install pyinstaller pywebview`, then run `build.bat`; the result is `dist\ValheimAtlas.exe`. Windows may warn about an unsigned program the first time it is started.
-
-The same window is available without building anything: `python -m pip install pywebview`, then `python map.py --app`. This is the only place the atlas uses a package outside the standard library; everything else runs without it.
+Your maps are kept in `%APPDATA%\ValheimAtlas\worlds`, so a newer version of the atlas finds them where the old one left them.
 
 ## Worlds
 
-The atlas keeps any number of worlds: one for each Valheim world you play. Each is a folder of its own inside the worlds folder, which is `%APPDATA%\ValheimAtlas\worlds` on Windows (paste that into the Explorer address bar to open it) and `~/.local/share/ValheimAtlas/worlds` elsewhere. The first start creates an empty world called "My world".
+The atlas keeps any number of worlds: one for each Valheim world you play. Each is a folder of its own inside the worlds folder, `%APPDATA%\ValheimAtlas\worlds` (paste that into the Explorer address bar to open it). The first start creates an empty world called "My world".
 
 The "World" button opens the list of worlds:
 
-- **Open** another world by picking it in the list. The atlas starts with the world that was open last (it notes which in `.settings.json` in the worlds folder).
+- **Open** another world by picking it in the list. The atlas starts with the world that was open last.
 - **New** asks for a name and opens an empty world: an empty sea to draw on.
 - **Rename** renames the world and its folder.
 - **Delete** moves the folder of the world into `.deleted` inside the worlds folder, with the date and time added to its name. Nothing is destroyed: move the folder back to get the world back, or delete it there for good. The last world cannot be deleted.
 
 A world name is also a folder name: letters, digits, spaces and `. ( ) - '`, up to 59 characters.
 
-Inside the folder of a world:
-
-- every `.json` file except the two below is a dataset: an area of the map, described under "Data format";
-- `markers.json` holds your personal markers;
-- `kinds.json` holds the marker kinds you added;
-- `.lock` is an empty file the atlas uses to make sure only one change is written at a time, even if two copies of the atlas are running.
-
-No file of a world may be larger than 8 MB.
-
-Files are read in name order with numbers compared as numbers, so `area_2.json` comes before `area_10.json`. Two datasets with the same `id` in one world are an error, so keep backups outside the world folder.
+To back a world up, or give it to a friend, copy its folder; to bring one in, put the folder into the worlds folder. What is inside is described under "For developers".
 
 ### One world, many hands
 
 Everything that changes a world goes through one door, and the rule at that door is always the same: a change is accepted only if whoever made it was looking at the world as it is right now. This holds for drawing, personal markers, new kinds, undo and redo alike.
 
-- **Several windows or tabs** may show the same world. What you do in one appears in the others within a couple of seconds, without pressing anything.
+- **Several windows** may show the same world. What you do in one appears in the others within a couple of seconds, without pressing anything.
 - **Editing the JSON by hand** works the same way: save the file and the map follows by itself. If the file has an error, the map is replaced by a message with the file name and the reason, and comes back as soon as the file is fixed.
 - **Two changes at the same moment** cannot overwrite each other. The page whose change comes second first takes in what the other one did, then makes its own change on top of that, by itself. Only if both were about the very same thing — you were reshaping an island that someone else has just renamed or redrawn — is your change dropped, with a message saying so; nothing is ever written over a change you have not seen.
-- **If the atlas stops answering** (it was closed while a browser tab stayed open), the page says so, and says so again when it is back.
+- **If the atlas stops answering**, the map says so, and says so again when it is back.
 
-## Controls
+## Moving around
 
 - **Zoom:** mouse wheel (around the cursor), the buttons, or the `+` / `−` keys.
 - **Pan:** drag with the left button, or use the arrow keys.
@@ -70,7 +49,7 @@ Everything that changes a world goes through one door, and the rule at that door
 
 The legend lists the biomes present on the map, each drawn with its map pattern, plus the ocean, and below them the marker icons in use: those from the datasets and those of your personal markers. North is always up.
 
-### Personal markers
+## Personal markers
 
 These are points you place directly on the map, without editing JSON.
 
@@ -81,9 +60,11 @@ These are points you place directly on the map, without editing JSON.
 
 Markers are saved automatically to `markers.json` in the folder of the world, one change at a time: a marker you add, move, edit or delete never disturbs markers changed elsewhere. If a save does not get through, the marker stays on the page as you left it and the atlas offers to retry. The atlas never writes into a world it could not read in full, so a damaged file is reported, not overwritten.
 
-### Drawing the map
+![A new personal marker](docs/marker.png)
 
-The "Draw" button opens the drawing tools. They need the running server, so an exported HTML file does not have them.
+## Drawing the map
+
+The "Draw" button opens the drawing tools.
 
 - **Area:** the list at the top of the panel. An area is a dataset: a named group of islands, such as one archipelago, in a file of its own. The list holds every dataset of the world, in the order they were added. "New" asks for a name and creates the area at once; new islands go to the selected area. "Rename" changes the name of the selected area, "Delete" removes it with everything in it.
 - **Island:** pick a biome, optionally type a name, then click the coastline point by point. The outline is closed and smoothed automatically. Finish with Enter (also from the name field), the "Finish" button, or a click on the first point.
@@ -96,9 +77,59 @@ The "Draw" button opens the drawing tools. They need the running server, so an e
 
 While a tool is active, dragging still pans the map and the wheel still zooms it.
 
+![Editing the outline of an island](docs/editor.png)
+
+---
+
+# For developers
+
+The atlas is a small local web application: a Python server (standard library only) that serves one page, and that page drawn in a window of its own or in any browser. `ValheimAtlas.exe` is that same code, packed with Python and [pywebview](https://pywebview.flowrl.com/) into one file.
+
+## Running from the source code
+
+This is how the atlas runs on macOS and Linux, where there is no `ValheimAtlas.exe`, and how it is worked on. You need Python 3.9 or newer and a modern browser: `git clone https://github.com/Feshydi/valheim-atlas.git`, then:
+
+1. Open a terminal in the project folder.
+2. Run `python map.py` (Windows: `py map.py`; macOS/Linux: `python3 map.py`).
+3. A browser opens with the map. If it does not, copy the `http://127.0.0.1:...` address from the terminal.
+4. To stop the server, press Ctrl+C in the terminal.
+
+Keep the terminal open while you use the map. The server listens on `127.0.0.1` only, so it is reachable from this computer alone.
+
+The same window as the exe's: `python -m pip install pywebview`, then `python map.py --app`. The window is the only part of the atlas that needs a package outside the standard library.
+
+## Commands
+
+```
+python map.py --world "My world"        # open this world rather than the one opened last
+python map.py --data path/to/folder     # another worlds folder
+python map.py --check                   # validate every world and exit; with --world, only that one
+python map.py --export map.html         # save a world as a single HTML file (--world picks which)
+python map.py --port 8765 --no-browser  # fixed port, do not open the browser (the exe always opens its window)
+python map.py --app                     # a window of its own; closing it stops the atlas
+```
+
+- `--check` validates fields, types and identifiers. It does not judge geometry: overlapping coastlines and plausible outlines are up to you.
+- `--export` creates a standalone HTML file that opens without Python and can be shared. Navigation and personal markers work in it, but it has no editor and the JSON files are not reread: export again after editing the world. What the person who opened the file does to the markers is kept in their browser, under the name of the world, and applied on top of the markers of the file each time it is opened, so a newer export of the same world shows both its new markers and their changes.
+
+## Building the exe
+
+`python -m pip install pyinstaller pywebview`, then run `build.bat`; the result is `dist\ValheimAtlas.exe`. The window is drawn by WebView2, which comes with Windows 10 and 11. goes to `%LOCALAPPDATA%\ValheimAtlas\window`. Nothing of yours is kept there, and it can be deleted at any time.
+
+## Inside a world folder
+
+- every `.json` file except the two below is a dataset: an area of the map, described in "Data format";
+- `markers.json` holds the personal markers;
+- `kinds.json` holds the marker kinds added to the world;
+- `.lock` is an empty file the atlas locks while it writes a change, so that only one change is written at a time, even by two copies of the atlas.
+
+The worlds folder also holds `.settings.json` (which world was open last) and `.deleted` (deleted worlds). Outside Windows it is `~/.local/share/ValheimAtlas/worlds`; `--data` points the atlas at another one.
+
 A new area is saved in the folder of the world as `area_1.json`, `area_2.json` and so on, taking the number after the highest one, so the files keep the order in which the areas were added; the name you give lives inside the file. Datasets written by hand are edited in place, in their own files, and keep every field they have, though the file is re-indented. Deleting an area deletes its file; Ctrl+Z brings back exactly the file that was there.
 
 An outline written by hand has no editable points, so the first time you edit it the editor places points along it, and on saving the outline is redrawn through them — very close to the original, but not identical. Islands you do not touch keep their outlines exactly.
+
+No file of a world may be larger than 8 MB. Files are read in name order with numbers compared as numbers, so `area_2.json` comes before `area_10.json`. Two datasets with the same `id` in one world are an error.
 
 ## Data format (version 1)
 
@@ -179,7 +210,7 @@ One file is one dataset: a group of islands sharing a coordinate origin.
 - Coordinates inside a dataset are local; the dataset is shifted onto the shared map by `origin`. Choose the world origin `(0, 0)` yourself — the spawn point, for example.
 - Outlines are ordinary SVG paths starting with `M`: `L` is a line, `Q` a quadratic curve, `C` a cubic curve, `Z` closes the path. The other SVG commands are allowed as well.
 
-The editor also stores a `points` list next to each `outline` and `path` it draws; it is what "Edit" loads. A hand-written dataset does not need it.
+The editor also stores a `points` list next to each `outline` and `path` it draws: at least three `[x, y]` pairs, the corners the outline is smoothed through. It is what "Edit" loads. A hand-written dataset does not need it.
 
 ### Biomes
 
@@ -208,20 +239,6 @@ A kind the atlas does not know — a typo in a hand-written dataset, or a kind r
 
 The filter panel and the legend list only the kinds that are on the map.
 
-## Commands
-
-```
-python map.py --world "My world"        # open this world rather than the one opened last
-python map.py --data path/to/folder     # another worlds folder
-python map.py --check                   # validate every world and exit; with --world, only that one
-python map.py --export map.html         # save a world as a single HTML file (--world picks which)
-python map.py --port 8765 --no-browser  # fixed port, do not open the browser
-python map.py --app                     # a window of its own; closing it stops the atlas
-```
-
-- `--check` validates fields, types and identifiers. It does not judge geometry: overlapping coastlines and plausible outlines are up to you.
-- `--export` creates a standalone HTML file that opens without Python and can be shared. Navigation and personal markers work in it, but it has no editor and the JSON files are not reread: export again after editing the world. What the person who opened the file does to the markers is kept in their browser, under the name of the world, and applied on top of the markers of the file each time it is opened, so a newer export of the same world shows both its new markers and their changes.
-
 ## Project structure
 
 ```
@@ -239,6 +256,7 @@ atlas/
   page.py            # the page shell and the scene put into it
   server.py          # local HTTP server
   web/               # template.html, style.css, app.js, icon.svg (inlined into the page); icon.ico for the exe
+docs/                # the pictures in this README
 tests/
   helpers.py         # shared fixtures: a dataset builder, a temporary folder
   unit/              # unit tests, one file per atlas module
