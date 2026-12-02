@@ -20,22 +20,44 @@ Keep the terminal open while you use the map. The server listens on `127.0.0.1` 
 `ValheimAtlas.exe` is the same atlas in one file: it needs no Python and opens in a window of its own instead of a browser. Closing the window stops it.
 
 - **The window** is drawn by WebView2, the web view that comes with Windows 10 and 11.
-- **The world** is the same folder the script uses, described below.
+- **The worlds** are the same folders the script uses, described below.
 - **What the window caches** goes to `%LOCALAPPDATA%\ValheimAtlas\window`, which is emptied when the window is closed.
 - **Building it:** `python -m pip install pyinstaller pywebview`, then run `build.bat`; the result is `dist\ValheimAtlas.exe`. Windows may warn about an unsigned program the first time it is started.
 
 The same window is available without building anything: `python -m pip install pywebview`, then `python map.py --app`. This is the only place the atlas uses a package outside the standard library; everything else runs without it.
 
-## Your world
+## Worlds
 
-A world is a folder of JSON geography datasets. By default it is `%APPDATA%\ValheimAtlas\data` on Windows (paste that into the Explorer address bar to open it) and `~/.local/share/ValheimAtlas/data` elsewhere; the folder is created on the first start.
+The atlas keeps any number of worlds: one for each Valheim world you play. Each is a folder of its own inside the worlds folder, which is `%APPDATA%\ValheimAtlas\worlds` on Windows (paste that into the Explorer address bar to open it) and `~/.local/share/ValheimAtlas/worlds` elsewhere. The first start creates an empty world called "My world".
 
-- **Start your own world:** start the atlas and draw the map, or put your own datasets into the world folder. An empty folder is an empty sea. The format is described below.
-- **Keep several worlds:** store each one in its own folder and run `python map.py --data path/to/folder`. Personal markers are stored in the same folder, so worlds never mix.
-- **Add a discovery:** create a new area in the browser, or put each new independent group of islands into a separate file. Files are read in name order with numbers compared as numbers, so `area_2.json` comes before `area_10.json`.
-- **Refine old geography:** replace the file with a new revision. Two datasets with the same `id` in one folder are an error, so keep backups outside the world folder.
+The "World" button opens the list of worlds:
 
-After editing, press "Reload" in the app — there is no need to restart the server. If the data contains an error, the map is replaced by a message with the file name and the reason.
+- **Open** another world by picking it in the list. The atlas starts with the world that was open last (it notes which in `.settings.json` in the worlds folder).
+- **New** asks for a name and opens an empty world: an empty sea to draw on.
+- **Rename** renames the world and its folder.
+- **Delete** moves the folder of the world into `.deleted` inside the worlds folder, with the date and time added to its name. Nothing is destroyed: move the folder back to get the world back, or delete it there for good. The last world cannot be deleted.
+
+A world name is also a folder name: letters, digits, spaces and `. ( ) - '`, up to 59 characters.
+
+Inside the folder of a world:
+
+- every `.json` file except the two below is a dataset: an area of the map, described under "Data format";
+- `markers.json` holds your personal markers;
+- `kinds.json` holds the marker kinds you added;
+- `.lock` is an empty file the atlas uses to make sure only one change is written at a time, even if two copies of the atlas are running.
+
+No file of a world may be larger than 8 MB.
+
+Files are read in name order with numbers compared as numbers, so `area_2.json` comes before `area_10.json`. Two datasets with the same `id` in one world are an error, so keep backups outside the world folder.
+
+### One world, many hands
+
+Everything that changes a world goes through one door, and the rule at that door is always the same: a change is accepted only if whoever made it was looking at the world as it is right now. This holds for drawing, personal markers, new kinds, undo and redo alike.
+
+- **Several windows or tabs** may show the same world. What you do in one appears in the others within a couple of seconds, without pressing anything.
+- **Editing the JSON by hand** works the same way: save the file and the map follows by itself. If the file has an error, the map is replaced by a message with the file name and the reason, and comes back as soon as the file is fixed.
+- **Two changes at the same moment** cannot overwrite each other. The page whose change comes second first takes in what the other one did, then makes its own change on top of that, by itself. Only if both were about the very same thing — you were reshaping an island that someone else has just renamed or redrawn — is your change dropped, with a message saying so; nothing is ever written over a change you have not seen.
+- **If the atlas stops answering** (it was closed while a browser tab stayed open), the page says so, and says so again when it is back.
 
 ## Controls
 
@@ -44,7 +66,6 @@ After editing, press "Reload" in the app — there is no need to restart the ser
 - **Whole map:** the "Whole map" button or the `0` key.
 - **Home:** centres the map on the first `home` marker from the datasets. The button is disabled if there is none.
 - **Markers:** the "Markers" button shows and hides all points; "Filters" filters them by kind and by the "completed" flag.
-- **Reload:** rereads all JSON files. Zoom and position are preserved.
 - **Touch screen:** drag with one finger, zoom with two. Not tested on a physical touch device.
 
 The legend lists the biomes present on the map, each drawn with its map pattern, plus the ocean, and below them the marker icons in use: those from the datasets and those of your personal markers. North is always up.
@@ -58,24 +79,24 @@ These are points you place directly on the map, without editing JSON.
 - **Move:** drag the marker.
 - **Mark as completed:** the "Completed / cleared" checkbox in the marker dialog.
 
-Markers are saved automatically to `markers.json` in the world folder. The atlas never overwrites a damaged `markers.json`; it reports an error instead.
+Markers are saved automatically to `markers.json` in the folder of the world, one change at a time: a marker you add, move, edit or delete never disturbs markers changed elsewhere. If a save does not get through, the marker stays on the page as you left it and the atlas offers to retry. The atlas never writes into a world it could not read in full, so a damaged file is reported, not overwritten.
 
 ### Drawing the map
 
 The "Draw" button opens the drawing tools. They need the running server, so an exported HTML file does not have them.
 
 - **Area:** the list at the top of the panel. An area is a dataset: a named group of islands, such as one archipelago, in a file of its own. The list holds every dataset of the world, in the order they were added. "New" asks for a name and creates the area at once; new islands go to the selected area. "Rename" changes the name of the selected area, "Delete" removes it with everything in it.
-- **Island:** pick a biome, optionally type a name, then click the coastline point by point. The outline is closed and smoothed automatically. Finish with Enter, the "Finish" button, or a click on the first point.
+- **Island:** pick a biome, optionally type a name, then click the coastline point by point. The outline is closed and smoothed automatically. Finish with Enter (also from the name field), the "Finish" button, or a click on the first point.
 - **Region:** an area of another biome inside an island. Start with a click inside an island, then outline the area; whatever sticks out past the coast is clipped. A Mountains region gets snowy peaks, placed automatically and placed again whenever its outline is edited.
 - **Marker:** a map marker — a drawn icon with a caption, stored in the dataset like the island it stands on. Click an island to place one, click a marker to change or delete it. Drag its icon to move the marker, or drag its label to put the label on any side of the icon. This is not the same as a personal marker from "+ Marker".
 - **Edit:** click an island or region to load its points. Drag a point to move it, click to add a point on the nearest side, right-click a point to remove it. You can also change the biome and the island name. Enter saves.
 - **Erase:** click a region to delete it, or an island to delete it together with its regions and dataset markers.
-- **Undo and redo:** Ctrl+Z and Ctrl+Y (or the buttons). While you are placing points they step through the points; otherwise they step through saved changes, including erasing. The history of saved changes lasts until the browser tab is closed. It is also dropped when the dataset files are changed outside the page (edited by hand, or from another tab) or the tab is pointed at another world, so that an old step can never overwrite newer work. For the same reason a page that was loaded before the files changed cannot save: it says so and asks you to press Reload.
+- **Undo and redo:** Ctrl+Z and Ctrl+Y (or the buttons). While you are placing points they step through the points; otherwise they step through saved changes of the map: islands, regions, map markers and areas, including erasing. The atlas keeps the last 30 changes of each world for as long as it runs, and every window showing the world shares them. A file edited by hand ends that history: there is no stepping back across a change the atlas did not make. Personal markers and new kinds are not part of it.
 - **Cancel:** Esc clears the current outline; pressed again, it puts the tool away.
 
 While a tool is active, dragging still pans the map and the wheel still zooms it.
 
-Areas created in the browser are saved in the world folder as `area_1.json`, `area_2.json` and so on; a new area takes the number after the highest one, so the files keep the order in which the areas were added, and the name you give lives inside the file. Datasets written by hand are edited in place, in their own files, and keep all their fields, though the file is re-indented. The exception is a top-level `file` or `state` field: the editor uses these two names itself and does not save them. Deleting an area deletes its file; Ctrl+Z brings it back, into the same file and the same place in the list, while the tab is open.
+A new area is saved in the folder of the world as `area_1.json`, `area_2.json` and so on, taking the number after the highest one, so the files keep the order in which the areas were added; the name you give lives inside the file. Datasets written by hand are edited in place, in their own files, and keep every field they have, though the file is re-indented. Deleting an area deletes its file; Ctrl+Z brings back exactly the file that was there.
 
 An outline written by hand has no editable points, so the first time you edit it the editor places points along it, and on saving the outline is redrawn through them — very close to the original, but not identical. Islands you do not touch keep their outlines exactly.
 
@@ -114,11 +135,12 @@ One file is one dataset: a group of islands sharing a coordinate origin.
 | Field | Required | Meaning |
 |---|---|---|
 | `schema_version` | yes | Always `1`. |
-| `id` | yes | Non-empty string, unique among the datasets in the folder. |
+| `id` | yes | Up to 120 characters, unique among the datasets of the world. |
 | `origin` | yes | `[x, y]` — the dataset's offset on the shared map. |
 | `bounds` | yes | `[x, y, width, height]` in local coordinates; width and height are positive. "Whole map" is computed from them, so the rectangle must cover all outlines and labels. |
 | `islands` | yes | List of islands. |
-| `name`, `revision`, `notes` | no | Notes for yourself; the atlas does not show them. |
+| `name` | no | The name of the area in the editor, up to 120 characters. |
+| `revision`, `notes`, anything else | no | Notes for yourself; the atlas keeps them and does not show them. |
 
 ### Island
 
@@ -147,7 +169,7 @@ One file is one dataset: a group of islands sharing a coordinate origin.
 |---|---|---|
 | `id` | yes | Unique within the dataset. |
 | `kind` | yes | Marker kind. |
-| `label` | yes | Caption. |
+| `label` | yes | Caption, up to 120 characters. |
 | `position` | yes | `[x, y]` in local coordinates. |
 | `label_offset` | no | Offset of the caption from the point, `[0, 30]` by default. Change it when captions overlap. |
 
@@ -180,7 +202,7 @@ A kind is a short identifier of lowercase letters, digits and underscores. The a
 
 Every kind works both for personal markers and for map markers. On the map, `home`, `spawn`, `boss`, `portal`, `trader`, `outpost` and `dock` have a drawing of their own; the others show the emoji of the kind in a circle.
 
-**Your own kinds.** In the marker editor choose "New kind…" at the end of the kind list, type a name and an icon (any emoji), and save the marker: the kind is added to the world and stays in the list under "Your own". The kinds are stored in `kinds.json` in the world folder as `custom_1`, `custom_2` and so on; to rename or remove one, edit that file. An exported HTML file shows your kinds but cannot add new ones.
+**Your own kinds.** In the marker editor choose "New kind…" at the end of the kind list, type a name and an icon (any emoji), and save the marker: the kind is added to the world and stays in the list under "Your own". The kinds are stored in `kinds.json` in the world folder as `custom_1`, `custom_2` and so on; to rename or remove one, edit that file. A number is never given twice, so markers of a removed kind never turn into another kind. An exported HTML file shows your kinds but cannot add new ones.
 
 A kind the atlas does not know — a typo in a hand-written dataset, or a kind removed from `kinds.json` — is not an error: its markers are drawn as a plain pin.
 
@@ -189,15 +211,16 @@ The filter panel and the legend list only the kinds that are on the map.
 ## Commands
 
 ```
-python map.py --data path/to/folder     # another world
-python map.py --check                   # validate the datasets and exit
-python map.py --export map.html         # save the map as a single HTML file
+python map.py --world "My world"        # open this world rather than the one opened last
+python map.py --data path/to/folder     # another worlds folder
+python map.py --check                   # validate every world and exit; with --world, only that one
+python map.py --export map.html         # save a world as a single HTML file (--world picks which)
 python map.py --port 8765 --no-browser  # fixed port, do not open the browser
 python map.py --app                     # a window of its own; closing it stops the atlas
 ```
 
 - `--check` validates fields, types and identifiers. It does not judge geometry: overlapping coastlines and plausible outlines are up to you.
-- `--export` creates a standalone HTML file that opens without Python and can be shared. Navigation and personal markers work in it, but the markers are stored in the browser of whoever opened the file rather than in `markers.json`, and the JSON datasets are not reread. Export again after editing the data.
+- `--export` creates a standalone HTML file that opens without Python and can be shared. Navigation and personal markers work in it, but it has no editor and the JSON files are not reread: export again after editing the world. What the person who opened the file does to the markers is kept in their browser, under the name of the world, and applied on top of the markers of the file each time it is opened, so a newer export of the same world shows both its new markers and their changes.
 
 ## Project structure
 
@@ -206,14 +229,14 @@ map.py               # entry point: argument parsing
 build.bat            # builds dist\ValheimAtlas.exe with PyInstaller
 atlas/
   catalog.py         # catalogs: biomes, colours, marker kinds
-  validation.py      # shared checks for numbers, coordinates, outlines
-  storage.py         # atomic JSON file writing
-  datasets.py        # loading and validating geography datasets
-  markers.py         # personal markers: validation, reading, writing
-  kinds.py           # marker kinds added to a world
-  drawing.py         # saving what is drawn in the browser
+  validation.py      # shared checks for numbers, coordinates, text, outlines
+  datasets.py        # what a dataset must look like
+  markers.py         # what the list of personal markers must look like
+  kinds.py           # what the table of added marker kinds must look like
+  storage.py         # atomic file writing, JSON reading
+  world.py           # worlds on disk: reading, revisions, the one way to change them, undo
   svg.py             # rendering of land, markers, patterns and the legend
-  page.py            # building the self-contained HTML page
+  page.py            # the page shell and the scene put into it
   server.py          # local HTTP server
   web/               # template.html, style.css, app.js, icon.svg (inlined into the page); icon.ico for the exe
 tests/
@@ -230,6 +253,6 @@ All geography lives in JSON. Colours, patterns, icons and controls live in the `
 python -m unittest
 ```
 
-No extra packages are needed. Unit tests check each `atlas/` module in isolation. Integration tests start a real server, run `map.py` with arguments, and open the page in a headless browser, where the `tests/integration/browser_scenario.js` scenario acts as a user: zoom, dragging, markers, filters, saving, reloading, drawing.
+No extra packages are needed. Unit tests check each `atlas/` module in isolation. Integration tests start a real server, run `map.py` with arguments, and open the page in a headless browser, where the `tests/integration/browser_scenario.js` scenario acts as a user: zoom, dragging, markers, filters, drawing, saving, and changes arriving from another page.
 
 Browser tests need Chrome, Chromium or Edge; without one they are skipped and the rest still run. A new `function name(...)` declaration in `app.js` that the scenario never calls fails the test; arrow functions are not tracked.

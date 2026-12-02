@@ -43,18 +43,20 @@ small { font-size: 11px; color: #586b55; }
 .legend-row svg.icon { border-color: transparent; }
 .legend-emoji { width: 31px; text-align: center; font-size: 16px; flex: none; }
 #tools { bottom: 14px; right: 14px; display: flex; gap: 5px; flex-wrap: wrap; max-width: calc(100% - 28px); padding: 7px; }
-#filterPanel, #drawPanel { bottom: 76px; right: 14px; max-height: 70vh; overflow: auto; min-width: 215px; }
+#filterPanel, .side { bottom: 76px; right: 14px; max-height: 70vh; overflow: auto; min-width: 215px; }
 #filterPanel label { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 4px 0; }
-#filterPanel h2, #drawPanel h2 { font-size: 14px; margin: 0 0 7px; }
-#drawPanel { width: 330px; }
-#drawPanel > * { display: block; width: 100%; margin-top: 8px; }
-#drawPanel .row { display: flex; gap: 5px; }
-#drawPanel .row button { flex: 1; padding: 7px 4px; }
-#drawPanel .row select { flex: 2; min-width: 0; }
-#drawPanel select, #drawPanel input {
+.panel h2 { font-size: 14px; margin: 0 0 7px; }
+.side { width: 330px; }
+.side > * { display: block; width: 100%; margin-top: 8px; }
+.side .row { display: flex; gap: 5px; }
+.side .row button { flex: 1; padding: 7px 4px; }
+.side .row select { flex: 2; min-width: 0; }
+.side select, .side input {
   padding: 6px; border: 1px solid var(--soft-line); border-radius: 6px; background: white; font-size: 13px;
 }
-#drawHint.error { color: var(--danger); }
+.side small.error { color: var(--danger); }
+#problem { top: 50%; left: 50%; transform: translate(-50%, -50%); max-width: min(560px, calc(100% - 28px)); }
+#problem pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--danger); margin: 0 0 8px; }
 
 /* Buttons */
 button {
@@ -93,6 +95,7 @@ button.zoom { font-size: 20px; line-height: 20px; min-width: 35px; padding: 5px;
   color: var(--ink); background: #fbfcf4; font: inherit;
 }
 #newKind { display: flex; gap: 8px; margin-top: 8px; }
+#dialogError { display: block; color: var(--danger); margin-top: 6px; }
 #kindIcon { flex: 0 0 90px; }
 #markerDialog .actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; margin-top: 18px; }
 
@@ -103,6 +106,6 @@ button.zoom { font-size: 20px; line-height: 20px; min-width: 35px; padding: 5px;
   #tools { bottom: 8px; right: 8px; max-width: calc(100% - 16px); }
   #status { bottom: 63px; left: 8px; }
   #help { display: none; }
-  #filterPanel, #drawPanel { bottom: 120px; }
+  #filterPanel, .side { bottom: 120px; }
   #saveState { bottom: 124px; left: 8px; }
 }

@@ -1,70 +1,106 @@
-"""Building the HTML page."""
+"""The scene of a world and the HTML page around it."""
+import copy
 import re
 import unittest
 from urllib.parse import unquote
 
 from atlas.catalog import BIOMES, KIND_GROUPS, OCEAN
-from atlas.page import build_page, error_page
-from tests.helpers import DRAWN_ISLAND, MARKER, dataset, drawing, page_config
+from atlas.datasets import DEFAULT_LABEL_OFFSET
+from atlas.kinds import MAX_ICON, MAX_LABEL
+from atlas.page import _extent, build_page, scene
+from atlas.svg import render
+from atlas.validation import MAX_TEXT
+from atlas.world import Snapshot
+from tests.helpers import AMBER, DRAWN_ISLAND, MARKER, dataset, page_config
 
 
-class PageTest(unittest.TestCase):
-    def test_config_and_static_parts(self):
-        page = build_page([dataset()], [MARKER])
-        self.assertEqual(page_config(page), {
-            'extent': [-55, -65, 230, 220], 'home': [11, 22], 'markers': [MARKER], 'live': False,
-            'kindGroups': {title: {kind: list(value) for kind, value in group.items()}
-                           for title, group in KIND_GROUPS.items()},
-            'customKinds': {},
-            'biomes': {key: biome.name for key, biome in BIOMES.items() if key != OCEAN},
-            'areas': [],  # a page made to be shared carries no dataset notes
-            'state': None,
+def snapshot(datasets=(), markers=(), kinds=None, revision='abc', undo=0, redo=0):
+    return Snapshot(list(datasets), list(markers), kinds or {}, revision, undo, redo)
+
+
+class SceneTest(unittest.TestCase):
+    def test_scene_carries_the_drawing_and_the_data_behind_it(self):
+        shown = scene(snapshot([dataset()], [MARKER], revision='abc', undo=2, redo=1))
+        drawn = {key: shown.pop(key) for key in ('land', 'pins', 'legend')}
+        self.assertEqual(shown, {
+            'revision': 'abc', 'undo': 2, 'redo': 1, 'extent': [-55, -65, 230, 220], 'home': [11, 22], 'count': 1,
+            'areas': [dataset()], 'markers': [MARKER], 'customKinds': {},
         })
-        self.assertIn('viewBox="-55 -65 230 220"', page)
-        self.assertIn('Field atlas · islands: 1', page)
-        self.assertIn('<pattern id="pat-ocean"', page)
-        self.assertIn('class="legend-row"', page)
-        self.assertIn('#map {', page)
-        self.assertIn('function paint()', page)
-        self.assertTrue(page.startswith('<!doctype html>'))
+        self.assertIn('<g data-dataset="d" transform="translate(10 20)"><g data-island="i">', drawn['land'])
+        self.assertIn('<g class="marker" data-kind="home" data-marker="h">', drawn['pins'])
+        self.assertEqual(re.findall(r'<span>(.*?)</span>', drawn['legend'])[:2], ['Meadows', 'Mountains'])
 
-    def test_icon_is_inlined_without_breaking_the_tag(self):
-        href = re.search(r'<link rel="icon" href="data:image/svg\+xml,([^"]+)">', build_page([dataset()], []))[1]
-        self.assertTrue(unquote(href).startswith('<svg ') and not re.search(r'[<>\s]', href))
-
-    def test_every_dataset_is_an_area_for_the_editor(self):
-        config = page_config(build_page([dataset(), drawing(DRAWN_ISLAND)], [], live=True))
-        self.assertEqual(config['areas'], [dataset(), drawing(DRAWN_ISLAND)])
+    def test_empty_world(self):
+        shown = scene(snapshot())
+        self.assertEqual((shown['extent'], shown['home'], shown['count'], shown['land'], shown['pins'], shown['areas']),
+                         ([-65, -85, 1130, 870], None, 0, '', '', []))
+        self.assertEqual(shown['legend'].count('legend-row'), 1)
 
     def test_kinds_of_the_world_reach_the_editor_and_the_map(self):
         data = dataset()
         data['islands'][0]['markers'][0]['kind'] = 'custom_1'
-        page = build_page([data], [], {'custom_1': ['Amber', '🟡']})
-        self.assertEqual(page_config(page)['customKinds'], {'custom_1': ['Amber', '🟡']})
-        self.assertIn('text-anchor="middle">🟡</text>', page)
-        self.assertIn('<span>Amber</span>', page)
+        shown = scene(snapshot([data], kinds=AMBER))
+        self.assertEqual(shown['customKinds'], AMBER)
+        self.assertIn('text-anchor="middle">🟡</text>', shown['pins'])
+        self.assertIn('<span>Amber</span>', shown['legend'])
 
-    def test_empty_world(self):
-        page = build_page([], [])
-        self.assertEqual(page_config(page)['extent'], [-65, -85, 1130, 870])
-        self.assertIn('islands: 0', page)
+    def test_text_of_the_world_is_escaped_in_the_drawing(self):
+        data = dataset(id='"><script>x</script>')
+        data['islands'][0].update(id='<i>', name='</g><script>')
+        data['islands'][0]['markers'][0].update(id='"m"', label='<img src=x onerror=alert(1)>')
+        shown = scene(snapshot([data], kinds={'custom_1': ['<b>', '<']}))
+        for part in ('land', 'pins', 'legend'):
+            self.assertNotRegex(shown[part], r'<script|<img|<i>|<b>|""', part)
 
-    def test_live_flag_and_state(self):
-        config = page_config(build_page([dataset()], [], live=True, state='abc'))
-        self.assertEqual((config['live'], config['state']), (True, 'abc'))
 
-    def test_marker_text_cannot_break_out_of_script(self):
-        evil = {**MARKER, 'label': '</script><script>alert(1)</script>&'}
-        page = build_page([dataset()], [evil])
-        self.assertEqual(page.count('</script>'), 2)
-        self.assertEqual(page_config(page)['markers'], [evil])
+class PageTest(unittest.TestCase):
+    SHOWN = {'world': 'North', 'worlds': ['North'], 'etag': 'e', **scene(snapshot([dataset(), dataset(id='e', islands=[DRAWN_ISLAND])], [MARKER]))}
+
+    def test_config_and_static_parts(self):
+        page = build_page(self.SHOWN)
+        self.assertEqual(page_config(page), {
+            'live': False,
+            'kindGroups': {title: {kind: list(value) for kind, value in group.items()}
+                           for title, group in KIND_GROUPS.items()},
+            'biomes': {key: biome.name for key, biome in BIOMES.items() if key != OCEAN},
+            'emptyExtent': _extent(render([]).bounds), 'labelOffset': DEFAULT_LABEL_OFFSET,
+            'limits': {'text': MAX_TEXT, 'kindName': MAX_LABEL, 'kindIcon': MAX_ICON},
+            'scene': {**self.SHOWN, 'areas': []},  # a page made to be shared carries no dataset notes
+        })
+        self.assertTrue(page.startswith('<!doctype html>'))
+        self.assertIn('<pattern id="pat-ocean"', page)
+        self.assertIn('#map {', page)
+        self.assertIn('function paint()', page)
+        self.assertNotRegex(page, r'__[A-Z]+__')  # every placeholder of the template was filled
+
+    def test_live_page_carries_the_areas_for_the_editor(self):
+        shown = copy.deepcopy(self.SHOWN)
+        self.assertEqual(page_config(build_page(shown, live=True)), {**page_config(build_page(shown)), 'live': True, 'scene': shown})
+        self.assertEqual(shown, self.SHOWN)  # leaving the areas out of a shared page does not take them from the caller
+
+    def test_a_world_that_cannot_be_shown_still_gets_a_page(self):
+        shown = {'world': 'North', 'worlds': ['North'], 'etag': 'e', 'error': '01.json: <b>broken</b>'}
+        for live in (False, True):
+            page = build_page(shown, live=live)
+            self.assertEqual(page_config(page)['scene'], {**shown, **({} if live else {'areas': []})})
+            self.assertNotIn('<b>broken', page)
+
+    def test_icon_is_inlined_without_breaking_the_tag(self):
+        href = re.search(r'<link rel="icon" href="data:image/svg\+xml,([^"]+)">', build_page(self.SHOWN))[1]
+        self.assertTrue(unquote(href).startswith('<svg ') and not re.search(r'[<>\s]', href))
+
+    def test_no_text_of_the_world_can_break_out_of_the_script(self):
+        evil = '</script><script>alert(1)</script><!-- & \u2028 \'"'
+        shown = scene(snapshot([dataset(name=evil, notes=evil)], [{**MARKER, 'label': evil}], {'custom_1': [evil[:40], '<']}))
+        shown.update(world=evil, worlds=[evil], error=evil)
+        plain = build_page(scene(snapshot()), live=True)
+        page = build_page(shown, live=True)
+        for token in ('</script', '<script', '<!--', '\u2028'):
+            self.assertEqual(page.count(token), plain.count(token), token)
+        self.assertEqual(page_config(page)['scene'], shown)
 
     def test_inserted_content_is_not_substituted_again(self):
-        data = dataset()
-        data['islands'][0]['markers'][0]['label'] = '__LAND__'
-        page = build_page([data], [{**MARKER, 'label': '__SCRIPT__'}])
-        self.assertIn('>__LAND__</text>', page)
-        self.assertEqual(page_config(page)['markers'][0]['label'], '__SCRIPT__')
-
-    def test_error_page_escapes(self):
-        self.assertIn('<pre>&lt;b&gt; &amp;</pre>', error_page(ValueError('<b> &')))
+        shown = scene(snapshot([dataset(name='__SCRIPT__')], [{**MARKER, 'label': '__CONFIG__ __STYLE__ __NOPE__'}]))
+        page = build_page(shown, live=True)
+        self.assertEqual(page_config(page)['scene'], shown)
+        self.assertEqual(page.count('function paint()'), 1)

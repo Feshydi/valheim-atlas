@@ -1,20 +1,34 @@
 'use strict';
 
-// Data from Python: extent is the "whole map" frame [x, y, w, h], home is [x, y] or null,
-// live means the server hosts the page, kindGroups is {group: {kind: [name, icon]}} for the
-// catalog and customKinds is {kind: [name, icon]} for this world, biomes is {biome: name},
-// areas are the datasets themselves, in file order, each with the name of its file,
-// worldState is a fingerprint of the world folder and its dataset files.
-const { extent, home, live, kindGroups, customKinds, biomes, areas, state: worldState } = window.ATLAS;
-// No prototype: a kind may be called "constructor", and must not be found where there is none.
-const kinds = Object.assign(Object.create(null), ...Object.values(kindGroups), customKinds);
-let personal = window.ATLAS.markers;
+// Fixed data from Python: live means a server hosts the page and saves what is changed on it,
+// kindGroups is {group: {kind: [name, icon]}} for the catalog, biomes is {biome: name}, emptyExtent
+// is the frame of a world with no map, labelOffset is where the label of a map marker goes unless
+// the marker says otherwise, limits are the longest texts the server takes: {text, kindName, kindIcon}.
+const { live, kindGroups, biomes, emptyExtent, labelOffset, limits } = window.ATLAS;
+
+// The scene is everything the server tells about the world, and the only source of it:
+//   world, worlds   the name of this world and of every world there is
+//   revision        what a change must be made against; etag changes when there is news to fetch
+//   undo, redo      how many changes of the map can be undone and redone
+//   extent, home    the "whole map" frame [x, y, w, h], and [x, y] of the home marker or null
+//   land, pins, legend, count   the drawing, ready to insert, and the number of islands
+//   areas           the datasets themselves, in file order
+//   markers         personal markers; customKinds is {kind: [name, icon]} added to this world
+//   error           instead of everything from extent on, when the files of the world cannot be read
+// applyScene() puts a scene on the page and into the variables below.
+let scene = null;
+let extent = null;
+let home = null;
+let areas = [];
+let personal = [];
+let customKinds = {};
+let kinds = {};
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const VIEW_KEY = 'valheim-atlas-view-v1';
-const EXPORT_KEY = 'valheim-personal-export-v1';
-const DRAW_KEY = 'valheim-atlas-draw-v1';
-const HISTORY_LIMIT = 30;
+const EXPORT_KEY = 'valheim-atlas-changes-v3:';
+const POLL_MS = 2000;
+const ATTEMPTS = 3; // times a change is made again after the world turned out to have changed
+const UNREADABLE = 'this world cannot be read until its files are fixed';
 const VERTEX_RADIUS = 10; // px around a draft point that grab it
 const SAMPLE_STEP = 40;   // map units between the points taken along a hand-written outline
 const MAX_PEAKS = 40;
@@ -25,10 +39,6 @@ const DRAG_THRESHOLD = 5; // px of movement before a press becomes a drag
 
 const $ = (selector) => document.querySelector(selector);
 
-function readJson(storage, key) {
-  try { return JSON.parse(window[storage].getItem(key)); } catch { return null; }
-}
-
 const map = $('#map');
 const waterRects = [$('#waterBase'), $('#water')];
 const markerLayer = $('#markerLayer');
@@ -38,18 +48,25 @@ const nameInput = $('#markerName');
 const doneInput = $('#markerDone');
 const addButton = $('#add');
 
-const view = { cx: 0, cy: 0, scale: 1, visible: true };
+// panel is the side panel that is open: 'filters', 'draw', 'worlds' or null; fitted says the whole
+// map has been brought into view once, after which the view is the user's.
+const view = { cx: 0, cy: 0, scale: 1, visible: true, panel: null, fitted: false };
 const filters = { hiddenKinds: new Set(), hideDone: false };
 // map is null for a personal marker, or {areaId, islandId, marker} for a marker of a dataset.
-const editor = { id: null, position: null, map: null, busy: false };
-const save = { dirty: false, busy: false, revision: 0 };
-// tool: 'island' | 'region' | 'marker' | 'edit' | 'erase' | null. draft: {kind, area, island, region, points} or null.
+// kind is the kind of the marker being edited; busy says a new kind is being saved for it.
+const editor = { id: null, kind: null, position: null, map: null, busy: false };
+// Requests go to the server one at a time: queue is the tail of that line, waiting counts what is in
+// it, changing counts the changes among them. pending holds the changes of personal markers the
+// server has not confirmed, oldest first: {op: 'marker', marker} or {op: 'delete_marker', id}; the
+// markers on the page are those of the scene with these applied (a standalone page keeps them for
+// good). failed says a change of a marker did not get through, or could not be kept by the browser; offline says the server did not answer when last asked for news.
+const sync = { queue: Promise.resolve(), waiting: 0, changing: 0, pending: [], failed: false, offline: false };
+// tool: 'island' | 'region' | 'marker' | 'edit' | 'erase' | null. area is the id of the area new islands
+// go to. draft: {kind, area, island, was, points, saving} or null; was tells an edit of an existing
+// shape from a new one: it is that shape as it was when loaded (see shapeOf).
 // undo/redo hold earlier point lists of the draft; hover is the cursor while drawing a new shape.
-const draw = { tool: null, draft: null, undo: [], redo: [], hover: null, saving: false };
-// Survives the reload that follows every saved change: {open, tool, area, biome, draft, undo, redo, state},
-// where undo/redo hold earlier states of the areas; {id, deleted: true} stands for "no such area",
-// and state is the worldState those were recorded for.
-const session = { undo: [], redo: [], ...readJson('sessionStorage', DRAW_KEY) };
+// error is what the hint under the tools says instead of the usual advice.
+const draw = { tool: null, area: null, draft: null, undo: [], redo: [], hover: null, error: null };
 const pointers = new Map(); // pointerId -> [x, y] in map pixels
 // The press of the first pointer: {id, button, start, moved, hit, vertex}, plus what it grabbed:
 // a personal marker {marker, offset}, or a dataset marker {mapMarker, labelOnly, shift}.
@@ -110,7 +127,6 @@ function paint() {
   const zoomPercent = Math.round(view.scale / fitScale() * 100);
   $('#status').textContent = `${zoomPercent}% · ${view.visible ? 'markers: ' + personal.length : 'markers hidden'}`;
   scaleMarkers();
-  try { sessionStorage.setItem(VIEW_KEY, JSON.stringify(view)); } catch {}
 }
 
 function fit() {
@@ -142,13 +158,6 @@ function goHome() {
   [view.cx, view.cy] = home;
   view.scale = Math.max(view.scale, fitScale() * HOME_ZOOM);
   paint();
-}
-
-function restoreView() {
-  const saved = readJson('sessionStorage', VIEW_KEY);
-  if (!saved || ![saved.cx, saved.cy, saved.scale].every(Number.isFinite) || saved.scale <= 0) return fit();
-  Object.assign(view, { cx: saved.cx, cy: saved.cy, scale: saved.scale });
-  setMarkersVisible(saved.visible !== false);
 }
 
 // ---------- Personal markers: rendering and filters ----------
@@ -243,6 +252,7 @@ function filterRow(kind) {
 
 function listKinds() {
   const groups = Object.entries({ ...kindGroups, 'Your own': customKinds }).filter(([, group]) => Object.keys(group).length);
+  const chosen = kindInput.value;
   kindInput.replaceChildren(...groups.map(([title, group]) => {
     const element = document.createElement('optgroup');
     element.label = title;
@@ -251,31 +261,27 @@ function listKinds() {
   }));
   // A new kind is saved to the world folder, so the standalone page cannot add one.
   if (live) kindInput.append(new Option('New kind…', ''));
+  // The marker being edited may be of a kind the atlas does not know: it keeps that kind.
+  if (editor.kind && !kinds[editor.kind]) kindInput.append(new Option(kindOf(editor.kind).reverse().join(' '), editor.kind));
+  kindInput.value = chosen; // the list may be redrawn under an open editor
 }
 
 function showNewKind() {
   const adding = !kindInput.value;
   $('#newKind').hidden = !adding;
   $('#kindLabel').required = $('#kindIcon').required = adding;
-  $('#kindLabel').setCustomValidity('');
   if (!adding) nameInput.placeholder = kindOf(kindInput.value)[0];
 }
 
 // Adds the kind typed into the editor to this world and selects it; false if it could not be saved.
 async function createKind() {
-  const numbers = Object.keys(customKinds).map((kind) => Number(kind.split('_')[1]));
-  const kind = `custom_${Math.max(0, ...numbers) + 1}`;
-  const value = [$('#kindLabel').value.trim(), $('#kindIcon').value.trim()];
   try {
-    await postJson('/api/kinds', { schema_version: 1, kinds: { ...customKinds, [kind]: value } });
+    const [label, icon] = [$('#kindLabel').value, $('#kindIcon').value];
+    kindInput.value = (await change('new_kind', () => ({ label, icon }))).kind;
   } catch (e) {
-    $('#kindLabel').setCustomValidity('Not saved: ' + e.message);
-    $('#kindLabel').reportValidity();
+    $('#dialogError').textContent = 'Not saved: ' + e.message;
     return false;
   }
-  customKinds[kind] = kinds[kind] = value;
-  listKinds();
-  kindInput.value = kind;
   showNewKind();
   return true;
 }
@@ -291,12 +297,12 @@ function setPlacing(value) {
 
 // position is in world coordinates; without it the marker's own is used.
 function openEditor(marker, position, map = null) {
-  if (dialog.open) return;
+  if (dialog.open || scene.error) return;
   setPlacing(false);
-  Object.assign(editor, { id: marker?.id ?? null, position: position ?? [...marker.position], map });
+  Object.assign(editor, { id: marker?.id ?? null, kind: marker?.kind ?? null, position: position ?? [...marker.position], map });
   nameInput.setCustomValidity('');
+  $('#dialogError').textContent = '';
   listKinds();
-  if (marker && !kinds[marker.kind]) kindInput.append(new Option(kindOf(marker.kind).reverse().join(' '), marker.kind));
   kindInput.value = marker?.kind ?? 'poi';
   $('#kindLabel').value = $('#kindIcon').value = '';
   showNewKind();
@@ -322,48 +328,44 @@ async function submitEditor(e) {
     nameInput.reportValidity();
     return;
   }
+  if (editor.busy) return; // a second Enter while the new kind is being saved
+  $('#dialogError').textContent = '';
   if (!kindInput.value) {
-    if (editor.busy) return; // a second Enter while the new kind is being saved
     editor.busy = true;
     const made = await createKind();
     editor.busy = false;
     if (!made) return;
   }
+  dialog.close();
   if (editor.map) {
-    dialog.close();
-    return saveMapMarker(editor.map, { kind: kindInput.value, label }, editor.position);
+    // An existing marker stays where it is: the place is given only for a new one.
+    return saveMapMarker(editor.map, { kind: kindInput.value, label }, editor.id ? undefined : editor.position);
   }
+  // Whatever else the marker holds, written by hand, stays with it.
   const marker = {
-    id: editor.id ?? newId('m_'), kind: kindInput.value, label,
+    ...markerById(editor.id), id: editor.id ?? newId('m_'), kind: kindInput.value, label,
     position: editor.position, done: doneInput.checked,
   };
-  if (editor.id) personal = personal.map((m) => (m.id === editor.id ? marker : m));
-  else personal.push(marker);
   filters.hiddenKinds.delete(marker.kind);
-  dialog.close();
-  drawMarkers();
   setMarkersVisible(true);
-  persist();
+  changeMarker({ op: 'marker', marker });
 }
 
 function deleteEdited() {
   if (!editor.id || !confirm('Delete this marker?')) return;
   dialog.close();
   if (editor.map) return saveMapMarker(editor.map, null);
-  personal = personal.filter((m) => m.id !== editor.id);
-  drawMarkers();
-  paint();
-  persist();
+  changeMarker({ op: 'delete_marker', id: editor.id });
 }
 
-// ---------- Saving ----------
+// ---------- The world: what the server tells, and the one way to change it ----------
 
-function report(message, isError = false) {
+function report(message, isError = false, retry = false) {
   const el = $('#saveState');
   el.hidden = false;
   el.classList.toggle('error', isError);
   $('#saveMessage').textContent = message;
-  $('#retrySave').hidden = !isError;
+  $('#retrySave').hidden = !retry;
 }
 
 async function postJson(url, payload) {
@@ -372,49 +374,234 @@ async function postJson(url, payload) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    throw Error(body?.error ?? 'HTTP ' + response.status);
+  const body = await response.json().catch(() => null); // an answer that is not ours has no JSON
+  if (!response.ok) throw Object.assign(Error(body?.error ?? 'HTTP ' + response.status), { status: response.status });
+  return body;
+}
+
+// Runs a job after everything queued before it, whether those went well or not.
+function queued(job) {
+  sync.waiting++;
+  const result = sync.queue.then(job).finally(() => sync.waiting--);
+  sync.queue = result.catch(() => {});
+  return result;
+}
+
+// One change of the world. Its content is made when its turn comes, from the scene the page holds
+// by then, and it is sent against the revision of that scene; the scene it leaves is put on the
+// page before the next request starts. If the world turns out to have been changed elsewhere, the
+// page catches up and the change is made anew from what is there now: a builder that no longer
+// finds what it was about gives up (see found), so nothing is ever written over unseen.
+function change(op, make = () => ({})) {
+  sync.changing++;
+  return queued(async () => {
+    for (let attempt = 1; ; attempt++) {
+      if (scene.error) throw Error(UNREADABLE);
+      try {
+        const reply = await postJson('/api/change', { world: scene.world, base: scene.revision, op, ...make() });
+        applyScene(reply.scene);
+        return reply;
+      } catch (e) {
+        if (e.status === 404 || e.status === 409) await refresh();
+        if (e.status !== 409 || attempt === ATTEMPTS) throw e;
+      }
+    }
+  }).finally(() => sync.changing--);
+}
+
+// What a builder of a change looked for and did not find as it was: the world has changed since.
+function found(value) {
+  if (!value) throw Error('that is no longer on the map as it was');
+  return value;
+}
+
+// The personal markers as this page has them: those of the scene, with every change the server
+// has not confirmed yet applied on top.
+function withPending(markers) {
+  let list = structuredClone(markers);
+  for (const { op, marker, id } of sync.pending) {
+    if (op === 'delete_marker') list = list.filter((m) => m.id !== id);
+    else if (list.some((m) => m.id === marker.id)) list = list.map((m) => (m.id === marker.id ? marker : m));
+    else list.push(marker);
   }
-  return response.json();
+  return list;
 }
 
-async function storeMarkers() {
-  if (!live) return localStorage.setItem(EXPORT_KEY, JSON.stringify(personal));
-  return postJson('/api/markers', { schema_version: 1, markers: personal });
+function showMarkers() {
+  personal = withPending(scene.markers ?? []);
+  drawMarkers();
+  paint();
 }
 
-function persist() {
-  save.dirty = true;
-  save.revision++;
-  flushSave();
+// A standalone page keeps its changes in the browser, under the name of the world; they are
+// applied to the markers of the file each time it is opened. Only the last change of a marker matters.
+function storePending() {
+  const last = new Map(sync.pending.map((entry) => [entry.id ?? entry.marker.id, entry]));
+  sync.pending = [...last.values()];
+  try {
+    localStorage.setItem(EXPORT_KEY + scene.world, JSON.stringify(sync.pending));
+    sync.failed = false;
+    report('Markers saved in the browser (HTML)');
+  } catch (e) {
+    sync.failed = true;
+    report('Not saved: ' + e.message, true);
+  }
 }
 
-// One write at a time; edits made during a write go out in the next pass.
-async function flushSave() {
-  if (save.busy || !save.dirty) return;
-  save.busy = true;
-  const revision = save.revision;
+// Sends one pending change of a personal marker; it stays pending until the server has taken it.
+async function sendMarker(entry) {
   report('Saving…');
   try {
-    await storeMarkers();
+    await change(entry.op, () => (entry.op === 'marker' ? { marker: entry.marker } : { id: entry.id }));
   } catch (e) {
-    report('Not saved: ' + e.message, true);
-    return;
-  } finally {
-    save.busy = false;
+    // Refused as invalid, or about a world that is gone: sending it again cannot help.
+    const final = e.status === 400 || e.status === 404;
+    if (!final) {
+      sync.failed = true;
+      return report('Not saved: ' + e.message, true, true);
+    }
+    sync.pending = sync.pending.filter((other) => other !== entry);
+    showMarkers();
+    return report('Not saved: ' + e.message, true);
   }
-  if (revision !== save.revision) return flushSave();
-  save.dirty = false;
-  report(live ? 'Markers saved to markers.json' : 'Markers saved in the browser (HTML)');
+  sync.pending = sync.pending.filter((other) => other !== entry);
+  if (!sync.pending.length) {
+    sync.failed = false;
+    report('Markers saved');
+  }
 }
 
-async function reloadPage() {
-  if (save.dirty) {
-    await flushSave();
-    if (save.dirty) return;
+// Changes a personal marker: on the page at once, on the server as soon as its turn comes.
+function changeMarker(entry) {
+  if (!sync.pending.includes(entry)) sync.pending.push(entry);
+  showMarkers();
+  return live ? sendMarker(entry) : storePending();
+}
+
+function retryMarkers() {
+  sync.failed = false;
+  for (const entry of [...sync.pending]) sendMarker(entry);
+}
+
+// What a shape is as far as editing goes. An edit, or an erasure, is of the shape as it was when
+// picked; regions have no ids, so this is also how one is found again in its island.
+function shapeOf(shape) {
+  return JSON.stringify([shape.biome, shape.name ?? null, shape.outline ?? shape.path, shape.points ?? null]);
+}
+
+function regionAt(island, was) {
+  return (island.regions ?? []).findIndex((region) => shapeOf(region) === was);
+}
+
+// Whether the shape being drawn or edited still has what it belongs to, and is of what it was.
+function draftHolds() {
+  const { kind, area: areaId, island: islandId, was } = draw.draft;
+  if (!areaId) return true;
+  const island = islandById(areaById(areaId)?.islands ?? [], islandId);
+  if (!island) return !islandId && !!areaById(areaId);
+  return !was || (kind === 'island' ? shapeOf(island) === was : regionAt(island, was) >= 0);
+}
+
+// Puts a scene on the page. What the user is doing stays: the view, the open panel, the tool,
+// the filters, markers not saved yet, and the shape being drawn as long as what it belongs to is there.
+function applyScene(next) {
+  scene = next;
+  extent = next.extent ?? emptyExtent;
+  home = next.home ?? null;
+  areas = next.areas ?? [];
+  // A press in progress goes on, but a map marker being dragged is let go: its drawing is replaced.
+  if (gesture) Object.assign(gesture, { mapMarker: null, shift: null });
+  $('#land').innerHTML = next.land ?? '';
+  $('#markers').innerHTML = next.pins ?? '';
+  $('#mapLegend').innerHTML = next.legend ?? '';
+  $('#worldTitle').textContent = `${next.world ?? 'Field atlas'} · islands: ${next.count ?? 0}`;
+  $('#problem').hidden = !next.error;
+  $('#problemText').textContent = next.error ?? '';
+  $('#home').disabled = !home;
+  addButton.disabled = !!next.error;
+  if (next.error) setPlacing(false);
+  setKinds(next.customKinds ?? {});
+  listAreas();
+  listWorlds();
+  // While the world cannot be read nothing is known about it, so a shape in progress is kept; and a
+  // shape on its way to the server is the one change it must not be measured against.
+  if (draw.draft && !draw.draft.saving && !next.error && !draftHolds()) {
+    setTool(draw.tool);
+    drawError('What you were editing was changed elsewhere, so the edit was put away.');
   }
-  location.reload();
+  personal = withPending(next.markers ?? []);
+  drawMarkers();
+  if (view.fitted) paint();
+  else fit();
+  view.fitted ||= !next.error;
+  renderDraft(true);
+}
+
+function setKinds(custom) {
+  customKinds = custom;
+  // No prototype: a kind may be called "constructor", and must not be found where there is none.
+  kinds = Object.assign(Object.create(null), ...Object.values(kindGroups), custom);
+  listKinds();
+}
+
+// Fetches the scene if there is news in it.
+async function refresh() {
+  const response = await fetch('/api/scene?world=' + encodeURIComponent(scene.world), {
+    headers: { 'If-None-Match': scene.etag },
+  });
+  if (response.status === 404) location.href = '/'; // the world was renamed or deleted elsewhere
+  else if (response.ok) applyScene(await response.json());
+  else if (response.status !== 304) throw Error('HTTP ' + response.status);
+}
+
+// The page follows what other pages and hand edits do to the world: it asks for news every
+// POLL_MS and when its window gets the focus, but never under the user's hands. A server that
+// does not answer is said so, once, and so is its return.
+function poll() {
+  if (document.hidden || gesture || dialog.open || sync.waiting) return;
+  queued(refresh).then(() => false, () => true).then((offline) => {
+    if (offline === sync.offline) return;
+    sync.offline = offline;
+    report(offline ? 'The atlas is not answering: changes cannot be saved now' : 'The atlas answers again', offline);
+  });
+}
+
+// ---------- Worlds ----------
+
+function listWorlds() {
+  const names = scene.worlds ?? [];
+  $('#world').replaceChildren(...names.map((name) => new Option(name)));
+  $('#world').value = scene.world;
+  $('#worldDelete').disabled = names.length < 2;
+}
+
+function openWorld(name) {
+  location.href = '/?world=' + encodeURIComponent(name);
+}
+
+// Creates, renames or deletes a world, then opens the world the server names.
+async function changeWorlds(op, name, to) {
+  try {
+    openWorld((await queued(() => postJson('/api/worlds', { op, name, to }))).world);
+  } catch (e) {
+    $('#worldHint').classList.add('error');
+    $('#worldHint').textContent = e.message;
+  }
+}
+
+function newWorld() {
+  const name = prompt('Name of the new world')?.trim();
+  if (name) changeWorlds('create', name);
+}
+
+function renameWorld() {
+  const name = prompt('World name', scene.world)?.trim();
+  if (name && name !== scene.world) changeWorlds('rename', scene.world, name);
+}
+
+function deleteWorld() {
+  const sure = `Delete the world "${scene.world}"?\nIts folder is moved to ".deleted" next to the worlds, not destroyed.`;
+  if (confirm(sure)) changeWorlds('delete', scene.world);
 }
 
 // ---------- Drawing: islands and biome regions ----------
@@ -442,6 +629,7 @@ function drawHint() {
 
 // keepError leaves an error message in the hint: the cursor moving over the map is no reason to drop it.
 function renderDraft(keepError = false) {
+  if (!keepError) draw.error = null;
   const points = draw.draft?.points ?? [];
   const outline = draw.hover && points.length ? [...points, draw.hover] : points;
   const line = outline.map((p, i) => (i ? 'L' : 'M') + p.join(' ')).join(' ');
@@ -451,42 +639,44 @@ function renderDraft(keepError = false) {
   $('#drawCancel').disabled = !draw.tool;
   $('#drawName').hidden = draw.draft?.kind !== 'island';
   $('#drawBiome').hidden = !['island', 'region', 'edit'].includes(draw.tool);
-  if (keepError && $('#drawHint').classList.contains('error')) return;
-  $('#drawHint').classList.remove('error');
-  $('#drawHint').textContent = drawHint();
-}
-
-function remember(changes) {
-  Object.assign(session, changes);
-  try { sessionStorage.setItem(DRAW_KEY, JSON.stringify(session)); } catch {}
+  const stepping = draftSteps();
+  $('#drawUndo').disabled = !(stepping ? draw.undo.length : scene.undo);
+  $('#drawRedo').disabled = !(stepping ? draw.redo.length : scene.redo);
+  $('#drawHint').classList.toggle('error', !!draw.error);
+  $('#drawHint').textContent = draw.error ?? drawHint();
 }
 
 function setTool(tool) {
   const fresh = tool === 'island' || tool === 'region';
   Object.assign(draw, {
     tool, undo: [], redo: [], hover: null,
-    draft: fresh ? { kind: tool, area: null, island: null, region: null, points: [] } : null,
+    draft: fresh ? { kind: tool, area: null, island: null, was: null, points: [] } : null,
   });
   for (const button of document.querySelectorAll('#drawPanel [data-tool]')) {
     button.setAttribute('aria-pressed', String(button.dataset.tool === tool));
   }
   map.classList.toggle('placing', !!tool);
+  if (gesture) gesture.vertex = -1; // a point being dragged belonged to the shape that is put away
   if (fresh) $('#drawName').value = '';
   if (tool === 'marker') setMarkersVisible(true);
-  remember({ tool });
   renderDraft();
 }
 
-function setDrawPanel(open, tool = null) {
-  $('#drawPanel').hidden = !open;
-  $('#draw').setAttribute('aria-expanded', String(open));
-  if (open) {
-    $('#filterPanel').hidden = true;
-    $('#filters').setAttribute('aria-expanded', 'false');
-    setPlacing(false);
+// One side panel at a time: 'filters', 'draw', 'worlds', or null for none. The tools belong to the
+// draw panel, so whenever the panel changes the tool is put away.
+function setPanel(open) {
+  view.panel = open;
+  for (const [button, panel] of Object.entries({ filters: '#filterPanel', draw: '#drawPanel', worlds: '#worldPanel' })) {
+    $(panel).hidden = button !== open;
+    $('#' + button).setAttribute('aria-expanded', String(button === open));
   }
-  setTool(open ? tool : null);
-  remember({ open });
+  $('#worldHint').textContent = '';
+  if (open) setPlacing(false);
+  setTool(null);
+}
+
+function togglePanel(name) {
+  setPanel(view.panel === name ? null : name);
 }
 
 function setPoints(points) {
@@ -544,7 +734,7 @@ function editShape({ areaId, islandId, region, path }) {
   const island = islandById(area.islands, islandId);
   const shape = region === undefined ? island : island.regions[region];
   draw.draft = {
-    kind: region === undefined ? 'island' : 'region', area: areaId, island: islandId, region,
+    kind: region === undefined ? 'island' : 'region', area: areaId, island: islandId, was: shapeOf(shape),
     points: shiftPoints(shape.points ?? samplePath(path), area.origin, 1),
   };
   $('#drawBiome').value = shape.biome;
@@ -554,10 +744,15 @@ function editShape({ areaId, islandId, region, path }) {
 
 function eraseShape({ areaId, islandId, region }) {
   if (!confirm(region === undefined ? 'Delete this island with everything on it?' : 'Delete this region?')) return;
-  const area = structuredClone(areaById(areaId));
-  if (region === undefined) area.islands = area.islands.filter((island) => island.id !== islandId);
-  else islandById(area.islands, islandId).regions.splice(region, 1);
-  commitArea(area);
+  const picked = islandById(areaById(areaId).islands, islandId);
+  const was = shapeOf(region === undefined ? picked : picked.regions[region]);
+  commitArea(() => {
+    const area = structuredClone(found(areaById(areaId)));
+    const island = found(islandById(area.islands, islandId));
+    if (region === undefined) area.islands = area.islands.filter((other) => other !== found(shapeOf(island) === was && island));
+    else island.regions.splice(found(regionAt(island, was) + 1) - 1, 1);
+    return area;
+  });
 }
 
 // The dataset marker drawn by an element of the map, with the island that holds it.
@@ -570,13 +765,16 @@ function mapMarkerAt(element) {
 
 // changes is null to delete the marker; position, in world coordinates, is given when it changes.
 function saveMapMarker({ areaId, islandId, marker: old }, changes, position) {
-  const area = structuredClone(areaById(areaId));
-  const island = islandById(area.islands, islandId);
-  const next = changes && { id: newId('k_'), ...old, ...changes };
-  if (next && position) [next.position] = shiftPoints([position], area.origin, -1);
-  const markers = island.markers ?? [];
-  island.markers = old ? markers.flatMap((m) => (m.id !== old.id ? [m] : next ? [next] : [])) : [...markers, next];
-  return commitArea(area);
+  return commitArea(() => {
+    const area = structuredClone(found(areaById(areaId)));
+    const island = found(islandById(area.islands, islandId));
+    const markers = island.markers ?? [];
+    const id = old?.id ?? newId('k_');
+    const next = changes && { ...(old ? found(markers.find((m) => m.id === id)) : { id }), ...changes };
+    if (next && position) [next.position] = shiftPoints([position], area.origin, -1);
+    island.markers = old ? markers.flatMap((m) => (m.id !== old.id ? [m] : next ? [next] : [])) : [...markers, next];
+    return area;
+  });
 }
 
 function markerClick(e, hit) {
@@ -638,65 +836,82 @@ function removeVertex(e) {
   if (index >= 0) setPoints(draw.draft.points.filter((_, i) => i !== index));
 }
 
-function listAreas(selected) {
+function listAreas() {
   const select = $('#drawArea');
+  // While the world cannot be read its areas are not known, and the choice made before stands.
+  if (!scene.error && !areaById(draw.area)) draw.area = areas[0]?.id ?? null;
   select.replaceChildren(...areas.map((area) => new Option(area.name ?? area.id, area.id)));
-  select.value = areaById(selected) ? selected : areas[0]?.id ?? '';
+  select.value = draw.area ?? '';
   select.disabled = $('#areaRename').disabled = $('#areaDelete').disabled = !select.value;
 }
 
-function askAreaName(current = '') {
-  return prompt('Area name', current)?.trim().slice(0, 80);
-}
-
-// Files are numbered in the order the areas are added, which is also the order of the list.
-function newArea() {
-  const name = askAreaName();
+async function newArea() {
+  const name = prompt('Area name')?.trim();
   if (!name) return;
-  const numbers = areas.map((area) => Number(/^area_(\d+)$/.exec(area.id)?.[1] ?? 0));
-  const id = `area_${Math.max(0, ...numbers) + 1}`;
-  remember({ area: id });
-  return commitArea({ schema_version: 1, id, name, origin: [0, 0], bounds: [0, 0, 1, 1], islands: [] }, true);
+  const reply = await commit('new_area', () => ({ name }));
+  if (!reply) return;
+  draw.area = reply.area;
+  listAreas();
 }
 
 function renameArea() {
-  const area = areaById($('#drawArea').value);
-  const name = askAreaName(area.name ?? area.id);
-  if (name && name !== area.name) commitArea({ ...area, name }, true);
+  const id = draw.area;
+  const current = areaById(id).name ?? id;
+  const name = prompt('Area name', current)?.trim();
+  if (name && name !== current) commitArea(() => ({ ...found(areaById(id)), name }));
 }
 
 function deleteArea() {
-  const area = areaById($('#drawArea').value);
-  if (confirm(`Delete the area "${area.name ?? area.id}" with everything in it?`)) commitArea({ id: area.id, deleted: true }, true);
+  const id = draw.area;
+  if (confirm(`Delete the area "${areaById(id).name ?? id}" with everything in it?`)) commit('delete_area', () => ({ id }));
 }
 
-function finishDraft() {
-  const { kind, island: islandId, region } = draw.draft ?? {};
-  if (!(draw.draft?.points.length > 2)) return;
-  const areaId = draw.draft.area ?? $('#drawArea').value;
+async function finishDraft() {
+  const { draft } = draw;
+  if (!(draft?.points.length > 2) || draft.saving) return;
+  const areaId = draft.area ?? draw.area;
+  if (scene.error) return drawError('Not saved: ' + UNREADABLE);
   if (!areaId) return drawError('Create an area first: press "New" above.');
-  const area = structuredClone(areaById(areaId));
-  const old = islandById(area.islands, islandId);
-  const points = shiftPoints(draw.draft.points, area.origin, -1);
-  const shape = { biome: $('#drawBiome').value, points, [kind === 'island' ? 'outline' : 'path']: smoothPath(points) };
-  if (kind === 'region') {
-    old.regions ??= [];
-    const peaks = shape.biome === 'mountains' ? placePeaks(points) : [];
-    const next = { ...old.regions[region], ...shape, peaks };
-    if (!peaks.length) delete next.peaks;
-    old.regions[region ?? old.regions.length] = next;
-  } else {
-    const island = { id: newId('i_'), regions: [], ...old, ...shape, name: $('#drawName').value.trim() };
-    if (!island.name) delete island.name;
-    area.islands[old ? area.islands.indexOf(old) : area.islands.length] = island;
+  const [biome, name] = [$('#drawBiome').value, $('#drawName').value.trim()];
+  draft.saving = true; // a second Enter while this one is on its way would save the shape twice
+  const saved = await commitArea(() => {
+    const area = structuredClone(found(areaById(areaId)));
+    const old = islandById(area.islands, draft.island);
+    const points = shiftPoints(draft.points, area.origin, -1);
+    const shape = { biome, points, [draft.kind === 'island' ? 'outline' : 'path']: smoothPath(points) };
+    if (draft.kind === 'region') {
+      const regions = (found(old).regions ??= []);
+      const at = draft.was ? found(regionAt(old, draft.was) + 1) - 1 : regions.length;
+      const peaks = biome === 'mountains' ? placePeaks(points) : [];
+      regions[at] = { ...regions[at], ...shape, peaks };
+      if (!peaks.length) delete regions[at].peaks;
+    } else {
+      if (draft.was) found(old && shapeOf(old) === draft.was);
+      const island = { id: newId('i_'), regions: [], ...old, ...shape, name };
+      if (!name) delete island.name;
+      area.islands[old ? area.islands.indexOf(old) : area.islands.length] = island;
+    }
+    return area;
+  });
+  draft.saving = false;
+  if (draw.draft !== draft) return;
+  // The shape is on the map now, so the tool starts over. One that was not saved stays as drawn,
+  // unless what it was an edit of has changed meanwhile: then it is put away, and the hint says why.
+  if (saved) return setTool(draw.tool);
+  if (!scene.error && !draftHolds()) {
+    const reason = draw.error;
+    setTool(draw.tool);
+    drawError(reason);
   }
-  commitArea(area);
 }
 
-// Exact once every island has points; an outline written by hand has none, so then the
-// bounds on file can only grow.
+// The frame of an area: around its points, its markers and their labels. An outline written by
+// hand has no points, so with one of those the frame on file is kept as well and can only grow.
 function areaBounds({ islands, bounds }) {
-  const corners = islands.flatMap((island) => island.points ?? []);
+  const corners = islands.flatMap((island) => [
+    ...(island.points ?? []),
+    ...(island.markers ?? []).flatMap(({ position: [x, y], label_offset: [dx, dy] = labelOffset }) => [[x, y], [x + dx, y + dy]]),
+  ]);
   if (bounds && !(islands.length && islands.every((island) => island.points))) {
     corners.push([bounds[0], bounds[1]], [bounds[0] + bounds[2], bounds[1] + bounds[3]]);
   }
@@ -707,69 +922,44 @@ function areaBounds({ islands, bounds }) {
 }
 
 function drawError(message) {
-  $('#drawHint').classList.add('error');
-  $('#drawHint').textContent = message;
+  draw.error = message;
+  renderDraft(true);
 }
 
-// What is on file for an area right now, in the form the history keeps.
-function savedArea(id) {
-  return areaById(id) ?? { id, deleted: true };
-}
-
-// keepDraft carries the outline being drawn over the reload: the save was about something else.
-async function saveDrawing(area, undo, redo, keepDraft = false) {
-  if (draw.saving) return;
-  draw.saving = true;
-  let saved;
+// Saves one change of the map. Returns the reply, or null if the change was not saved; the reason
+// is then in the hint under the tools.
+async function commit(op, make) {
+  draw.error = null;
   try {
-    // The server refuses the save if the files are no longer the ones this page was loaded with.
-    saved = await postJson('/api/drawing', { ...area, ...(area.deleted ? {} : { bounds: areaBounds(area) }), state: worldState });
+    return await change(op, make);
   } catch (e) {
-    draw.saving = false;
-    return drawError('Not saved: ' + e.message);
+    drawError('Not saved: ' + e.message);
+    return null;
   }
-  // The name and biome of the shape in the draft live only in the form fields, so they go along.
-  const draft = keepDraft && draw.draft && { ...draw.draft, name: $('#drawName').value, biome: $('#drawBiome').value };
-  remember({ undo, redo, draft: draft || null, state: saved.state });
-  draw.draft = null;
-  // The areas in this page are stale now, so it reloads even if personal markers cannot be saved.
-  if (save.dirty) await flushSave();
-  location.reload();
 }
 
-function commitArea(area, keepDraft = false) {
-  return saveDrawing(area, [...session.undo, savedArea(area.id)].slice(-HISTORY_LIMIT), [], keepDraft);
+// build returns the area as it should be; its frame is worked out here.
+function commitArea(build) {
+  return commit('area', () => {
+    const area = build();
+    return { area: { ...area, bounds: areaBounds(area) } };
+  });
 }
 
-// Puts back an outline that was being drawn when an area was created, renamed or deleted.
-function restoreDraft() {
-  const { draft } = session;
-  remember({ draft: null });
-  if (!draft || !draw.tool) return;
-  const area = areaById(draft.area);
-  if (draft.area && !(area && (!draft.island || islandById(area.islands, draft.island)))) return;
-  const { name, biome, ...rest } = draft;
-  draw.draft = rest;
-  $('#drawName').value = name;
-  $('#drawBiome').value = biome;
-  renderDraft();
+// Whether undo and redo step through the points of the shape being drawn rather than saved changes.
+function draftSteps() {
+  return !!draw.draft && !!(draw.draft.points.length || draw.undo.length || draw.redo.length);
 }
 
-// While a shape is being drawn, history steps through its points; otherwise through saved changes.
+// While a shape is being drawn, history steps through its points; otherwise through saved changes
+// of the map, which the server keeps: the same history for every page that shows the world.
 function stepHistory(redo) {
-  const { draft } = draw;
-  if (draft && (draft.points.length || draw.undo.length || draw.redo.length)) {
-    const [from, to] = redo ? [draw.redo, draw.undo] : [draw.undo, draw.redo];
-    if (!from.length) return;
-    to.push(draft.points);
-    draft.points = from.pop();
-    return renderDraft();
-  }
-  const [from, to] = redo ? [session.redo, session.undo] : [session.undo, session.redo];
+  if (!draftSteps()) return (redo ? scene.redo : scene.undo) ? commit(redo ? 'redo' : 'undo') : null;
+  const [from, to] = redo ? [draw.redo, draw.undo] : [draw.undo, draw.redo];
   if (!from.length) return;
-  const target = from[from.length - 1];
-  const [here, there] = [from.slice(0, -1), [...to, savedArea(target.id)]];
-  return saveDrawing(target, redo ? there : here, redo ? here : there);
+  to.push(draw.draft.points);
+  draw.draft.points = from.pop();
+  renderDraft();
 }
 
 function cancelDraft() {
@@ -795,7 +985,7 @@ function onPointerDown(e) {
   if (pointers.size) {
     // Second finger: this is now a pinch, not a press or a drag of a marker or a draft point.
     if (gesture?.mapMarker) shiftMapMarker(gesture.mapMarker);
-    if (gesture?.marker && gesture.moved) persist();
+    if (gesture?.entry) changeMarker(gesture.entry);
     if (gesture) Object.assign(gesture, { moved: true, marker: null, mapMarker: null, vertex: -1 });
   } else {
     gesture = {
@@ -833,6 +1023,13 @@ function onPointerMove(e) {
   }
   if (gesture?.marker && gesture.id === e.pointerId) {
     if (gesture.moved) {
+      if (!gesture.entry) {
+        // The marker is taken in hand: from here on it is a change of its own, not yet saved.
+        gesture.entry = { op: 'marker', marker: { ...gesture.marker } };
+        gesture.marker = gesture.entry.marker;
+        sync.pending.push(gesture.entry);
+        personal = withPending(scene.markers);
+      }
       gesture.marker.position = toWorld(e).map((v, i) => round2(v + gesture.offset[i]));
       drawMarkers();
     }
@@ -866,11 +1063,11 @@ function onPointerEnd(e) {
   if (!pointers.has(e.pointerId)) return;
   pointers.delete(e.pointerId);
   if (gesture?.id === e.pointerId) {
-    const { marker, mapMarker, labelOnly, shift, moved, hit, vertex, button } = gesture;
+    const { marker, entry, mapMarker, labelOnly, shift, moved, hit, vertex, button } = gesture;
     const clicked = !moved && e.type === 'pointerup' && button === 0;
     gesture = null;
     if (mapMarker && shift) moveMapMarker(mapMarker, shift, labelOnly);
-    else if (marker && moved) persist();
+    else if (entry) changeMarker(entry);
     else if (marker && clicked) openEditor(marker);
     else if (clicked && vertex === 0 && draw.tool !== 'edit') finishDraft();
     else if (clicked && draw.tool && vertex < 0) drawClick(e, hit);
@@ -906,13 +1103,13 @@ function moveMapMarker(element, [dx, dy], labelOnly) {
     ? saveMapMarker(found, { label_offset: [round2(labelX - x + dx), round2(labelY - y + dy)] })
     : saveMapMarker(found, {}, [worldX + dx, worldY + dy]);
   // A save that failed leaves the marker where it is on file.
-  saving.then(() => shiftMapMarker(element));
+  saving.then((saved) => saved || shiftMapMarker(element));
 }
 
 function onKeyDown(e) {
   if (dialog.open || ['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
   // By key position, so the shortcuts work in any keyboard layout.
-  if (!$('#drawPanel').hidden && (e.ctrlKey || e.metaKey) && ['KeyZ', 'KeyY'].includes(e.code)) {
+  if (view.panel === 'draw' && (e.ctrlKey || e.metaKey) && ['KeyZ', 'KeyY'].includes(e.code)) {
     e.preventDefault();
     return stepHistory(e.code === 'KeyY' || e.shiftKey);
   }
@@ -959,7 +1156,8 @@ map.addEventListener('pointermove', onPointerMove);
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) map.addEventListener(type, onPointerEnd);
 window.addEventListener('keydown', onKeyDown);
 window.addEventListener('beforeunload', (e) => {
-  if (save.dirty || draw.draft?.points.length) {
+  // A standalone page keeps every change in the browser at once; it has nothing on its way unless that failed.
+  if (sync.changing || (live ? sync.pending.length : sync.failed) || draw.draft?.points.length) {
     e.preventDefault();
     e.returnValue = '';
   }
@@ -969,22 +1167,15 @@ $('#plus').onclick = () => zoom(ZOOM_STEP);
 $('#minus').onclick = () => zoom(1 / ZOOM_STEP);
 $('#fit').onclick = fit;
 $('#home').onclick = goHome;
-$('#home').disabled = !home;
 $('#toggle').onclick = () => setMarkersVisible(!view.visible);
-$('#reload').onclick = reloadPage;
-$('#retrySave').onclick = flushSave;
-$('#filters').onclick = () => {
-  const panel = $('#filterPanel');
-  setDrawPanel(false);
-  panel.hidden = !panel.hidden;
-  $('#filters').setAttribute('aria-expanded', String(!panel.hidden));
-};
+$('#retrySave').onclick = retryMarkers;
+for (const name of ['filters', 'draw', 'worlds']) $('#' + name).onclick = () => togglePanel(name);
 $('#hideDone').onchange = (e) => {
   filters.hideDone = e.target.checked;
   applyFilters();
 };
 addButton.onclick = () => {
-  setDrawPanel(false);
+  if (view.panel === 'draw') setPanel(null);
   if (!view.visible) setMarkersVisible(true);
   setPlacing(!placing);
 };
@@ -995,10 +1186,14 @@ $('#markerForm').onsubmit = submitEditor;
 $('#cancelMarker').onclick = () => dialog.close();
 $('#deleteMarker').onclick = deleteEdited;
 
-$('#draw').hidden = !live;
-$('#draw').onclick = () => setDrawPanel($('#drawPanel').hidden);
-$('#drawBiome').onchange = (e) => remember({ biome: e.target.value });
-$('#drawArea').onchange = (e) => remember({ area: e.target.value });
+$('#draw').hidden = $('#worlds').hidden = !live;
+$('#world').onchange = (e) => openWorld(e.target.value);
+$('#worldNew').onclick = newWorld;
+$('#worldRename').onclick = renameWorld;
+$('#worldDelete').onclick = deleteWorld;
+$('#drawArea').onchange = (e) => { draw.area = e.target.value; };
+// Enter in the name of an island finishes it, as it does anywhere else on the page.
+$('#drawName').onkeydown = (e) => { if (e.key === 'Enter') finishDraft(); };
 $('#areaNew').onclick = newArea;
 $('#areaRename').onclick = renameArea;
 $('#areaDelete').onclick = deleteArea;
@@ -1014,22 +1209,31 @@ $('#drawPanel').addEventListener('click', (e) => e.target.closest('button')?.blu
 
 // ---------- Startup ----------
 
-if (!live) {
-  // Standalone HTML: markers live in the browser, not in a file.
-  const stored = readJson('localStorage', EXPORT_KEY);
-  if (Array.isArray(stored)) personal = stored;
-  report('Standalone HTML: markers are saved in the browser only.');
+// What a standalone page finds in the browser and takes for a change of a marker.
+function isChange(entry) {
+  const m = entry?.marker;
+  return entry?.op === 'delete_marker' ? typeof entry.id === 'string'
+    : entry?.op === 'marker' && [m?.id, m?.kind, m?.label].every((value) => typeof value === 'string')
+      && Array.isArray(m.position) && m.position.length === 2 && m.position.every(Number.isFinite);
 }
-listKinds();
+
 // On a narrow screen an open legend would cover the map.
 if (window.innerWidth <= 650) $('#legend').open = false;
 for (const [biome, name] of Object.entries(biomes)) $('#drawBiome').append(new Option(name, biome));
-if (session.biome) $('#drawBiome').value = session.biome;
-// History recorded for another world, or for files that have changed since, would overwrite them.
-if (session.state !== worldState) remember({ undo: [], redo: [], state: worldState });
-listAreas(session.area);
-restoreView();
-if (live && session.open) setDrawPanel(true, session.tool);
-restoreDraft();
-drawMarkers();
+$('#drawName').maxLength = nameInput.maxLength = limits.text;
+$('#kindLabel').maxLength = limits.kindName;
+$('#kindIcon').maxLength = limits.kindIcon;
+if (!live) {
+  // Standalone HTML: the changes of markers made in this browser, to be applied to those of the file.
+  let stored = null;
+  try { stored = JSON.parse(localStorage.getItem(EXPORT_KEY + window.ATLAS.scene.world)); } catch { /* nothing usable is stored */ }
+  if (Array.isArray(stored)) sync.pending = stored.filter(isChange);
+}
+applyScene(window.ATLAS.scene);
+if (live) {
+  setInterval(poll, POLL_MS);
+  window.addEventListener('focus', poll);
+} else {
+  report('Standalone HTML: markers are saved in the browser only.');
+}
 new ResizeObserver(paint).observe(map);

@@ -1,37 +1,39 @@
-"""Marker kinds a player adds to a world."""
-import json
+"""What the table of marker kinds added to a world must look like."""
+import unittest
 
-from atlas.kinds import KINDS_FILE, MAX_KINDS, read_kinds, validate_kinds, write_kinds
-from tests.helpers import TempDirCase
-
-
-def kinds_doc(**kinds):
-    return {'schema_version': 1, 'kinds': kinds}
+from atlas.kinds import MAX_KINDS, number_of, validate_kind, validate_kinds
 
 
-class KindsTest(TempDirCase):
-    def test_roundtrip_trims_and_keeps_emoji(self):
-        self.assertEqual(read_kinds(self.tmp), {})
-        write_kinds(self.tmp, kinds_doc(custom_1=[' Amber ', ' 🟡 '], custom_2=['Guck', '🟢']))
-        self.assertEqual(read_kinds(self.tmp), {'custom_1': ['Amber', '🟡'], 'custom_2': ['Guck', '🟢']})
-        self.assertIn('🟡', (self.tmp / KINDS_FILE).read_text(encoding='utf-8'))
-        self.assertEqual([f.name for f in self.tmp.iterdir()], [KINDS_FILE])
+class KindsTest(unittest.TestCase):
+    def test_a_kind_is_a_trimmed_name_and_icon(self):
+        self.assertEqual(validate_kind(' Amber ', ' 🟡 '), ['Amber', '🟡'])
+        self.assertEqual(validate_kind('x' * 40, '👨‍👩‍👧'), ['x' * 40, '👨‍👩‍👧'])
+        for label, icon in (('', '🟡'), ('  ', '🟡'), ('x' * 41, '🟡'), (None, '🟡'), (5, '🟡'), (['Amber'], '🟡'),
+                            ('Amber', ''), ('Amber', ' '), ('Amber', 'x' * 9), ('Amber', None), ('Amber', 5), ('Amber', ['🟡'])):
+            with self.assertRaisesRegex(ValueError, 'Kind (name|icon) must be', msg=(label, icon)):
+                validate_kind(label, icon)
 
-    def test_rejects_invalid_kinds(self):
+    def test_number_of(self):
+        self.assertEqual([number_of(kind) for kind in ('custom_1', 'custom_0042', 'custom_9999', 'custom_0', 'custom_12345',
+                                                       'custom_', 'custom_x', 'home', 'xcustom_1', 'custom_1 ',
+                                                       'custom_' + '9' * 30, 'custom_' + '1' * 31)],
+                         [1, 42, 9999, 0, 12345, 0, 0, 0, 0, 0, 10 ** 30 - 1, 0])
+
+    def test_a_valid_table_is_returned_trimmed(self):
+        self.assertEqual(validate_kinds({}), {})
+        self.assertEqual(validate_kinds({'custom_2': [' Guck ', '🟢'], 'custom_1': ['Amber', '🟡']}),
+                         {'custom_2': ['Guck', '🟢'], 'custom_1': ['Amber', '🟡']})
+        self.assertEqual(validate_kinds({'custom_' + '9' * 30: ['Amber', '🟡']}), {'custom_' + '9' * 30: ['Amber', '🟡']})
+        self.assertEqual(len(validate_kinds({f'custom_{n}': ['Amber', '🟡'] for n in range(1, MAX_KINDS + 1)})), MAX_KINDS)
+
+    def test_every_invalid_table_is_a_value_error(self):
         good = ['Amber', '🟡']
-        bad = [None, [], {'schema_version': 2, 'kinds': {}}, {'schema_version': 1, 'kinds': []},
-               kinds_doc(home=good), kinds_doc(custom_x=good), kinds_doc(custom_12345=good), kinds_doc(custom_1='Amber'),
-               kinds_doc(custom_1=['Amber']), kinds_doc(custom_1=['', '🟡']), kinds_doc(custom_1=['  ', '🟡']),
-               kinds_doc(custom_1=['x' * 41, '🟡']), kinds_doc(custom_1=['Amber', '']), kinds_doc(custom_1=['Amber', 'x' * 9]),
-               kinds_doc(custom_1=[5, '🟡']), kinds_doc(**{f'custom_{n}': good for n in range(MAX_KINDS + 1)})]
-        for doc in bad:
-            with self.assertRaises(ValueError, msg=doc):
-                validate_kinds(doc)
-            with self.assertRaises(ValueError, msg=doc):
-                write_kinds(self.tmp, doc)
-        self.assertEqual(list(self.tmp.iterdir()), [])
-
-    def test_damaged_file_is_an_error(self):
-        self.put(KINDS_FILE, json.dumps(kinds_doc(home=['Base', '🏠'])))
-        with self.assertRaises(ValueError):
-            read_kinds(self.tmp)
+        bad = [None, [], [['custom_1', good]], 'text', 5, {'home': good}, {'custom_x': good}, {'custom_0': good},
+               {'custom_' + '1' * 31: good}, {'Custom_1': good}, {'custom_1': 'Amber'}, {'custom_1': None}, {'custom_1': {}},
+               {'custom_1': ['Amber']}, {'custom_1': [*good, 'more']}, {'custom_1': ['', '🟡']}, {'custom_1': ['  ', '🟡']},
+               {'custom_1': ['x' * 41, '🟡']}, {'custom_1': ['Amber', '']}, {'custom_1': ['Amber', 'x' * 9]},
+               {'custom_1': [5, '🟡']}, {'custom_1': ['Amber', None]}, {'custom_1': [['Amber'], '🟡']},
+               {f'custom_{n}': good for n in range(1, MAX_KINDS + 2)}]
+        for kinds in bad:
+            with self.assertRaises(ValueError, msg=repr(kinds)[:80]):
+                validate_kinds(kinds)

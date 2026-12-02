@@ -5,11 +5,9 @@ import os
 import sys
 from pathlib import Path
 
-from atlas.datasets import load_datasets
-from atlas.kinds import read_kinds
-from atlas.markers import read_markers
-from atlas.page import WEB, build_page
+from atlas.page import WEB, build_page, scene
 from atlas.server import serve
+from atlas.world import Worlds
 
 FROZEN = getattr(sys, 'frozen', False)  # running as the built ValheimAtlas.exe
 TITLE = "Valheim — Traveller's Atlas"
@@ -17,7 +15,7 @@ TITLE = "Valheim — Traveller's Atlas"
 
 def app_dir(variable):
     """The atlas's folder under a per-user Windows folder: APPDATA follows the user, so it holds
-    the world; LOCALAPPDATA stays on the machine, so it holds what the window caches.
+    the worlds; LOCALAPPDATA stays on the machine, so it holds what the window caches.
     Elsewhere both are ~/.local/share."""
     return Path(os.environ.get(variable) or Path.home() / '.local' / 'share') / 'ValheimAtlas'
 
@@ -34,35 +32,50 @@ def show_window(url):
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--data', type=Path, default=app_dir('APPDATA') / 'data')
-    parser.add_argument('--app', action='store_true', default=FROZEN,
-                        help='A window of its own; closing it stops the atlas')
+    parser.add_argument('--data', type=Path, default=app_dir('APPDATA') / 'worlds',
+                        help='The folder that holds the worlds, one subfolder each')
+    parser.add_argument('--world', help='The world to open, check or export; by default the one opened last')
     parser.add_argument('--port', type=int, default=0, help='0: pick a free port')
     parser.add_argument('--no-browser', action='store_true')
-    parser.add_argument('--export', type=Path, help='Write a standalone HTML file and exit')
-    parser.add_argument('--check', action='store_true', help='Validate and count datasets')
+    parser.add_argument('--app', action='store_true', default=FROZEN,
+                        help='A window of its own; closing it stops the atlas')
+    job = parser.add_mutually_exclusive_group()
+    job.add_argument('--export', type=Path, help='Write a standalone HTML file of one world and exit')
+    job.add_argument('--check', action='store_true', help='Validate every world, or the one named, and exit')
     return parser.parse_args()
 
 
 def main():
     args = parse_args()
-    if args.app:  # the window shows data errors itself, so nothing is checked first
-        return serve(args.data, args.port, window=show_window)
-    if (args.check or args.export) and not args.data.is_dir():
-        sys.exit(f'Data error: no such folder: {args.data}')
+    if hasattr(sys.stdout, 'reconfigure'):  # a console that cannot show a letter of a name still gets the line
+        sys.stdout.reconfigure(errors='replace')
+    worlds = Worlds(args.data)
     try:
-        datasets = load_datasets(args.data)
-        markers = read_markers(args.data)['markers']
-        kinds = read_kinds(args.data)
+        if args.world and args.data.is_dir():
+            worlds.get(args.world)  # a mistyped name is said so, not quietly replaced by another world
+        if not (args.check or args.export):
+            return serve(args.data, args.port, open_browser=not args.no_browser,
+                         window=show_window if args.app else None, world=args.world)
+        if not args.data.is_dir():
+            raise ValueError(f'no such folder: {args.data}')
+        if not worlds.names():
+            raise ValueError(f'no worlds in {args.data}')
+        strays = sorted(path.name for path in args.data.iterdir() if path.is_dir() and path.name not in worlds.names()
+                        and not path.name.startswith('.'))
+        if strays:
+            raise ValueError(f'not a world name, so not a world: {", ".join(strays)}')
+        if args.export:
+            world = worlds.get(args.world or worlds.default())
+            args.export.write_text(build_page({'world': world.name, **scene(world.read())}), encoding='utf-8')
+            return print(args.export.resolve())
+        for name in [args.world] if args.world else worlds.names():
+            try:
+                found = worlds.get(name).read().datasets
+            except ValueError as e:
+                raise ValueError(f'{name}: {e}') from None
+            print(f'{name}: OK, {len(found)} dataset(s), {sum(len(d["islands"]) for d in found)} island(s).')
     except (ValueError, OSError) as e:
         sys.exit(f'Data error: {e}')
-    if args.check:
-        print(f'OK: {len(datasets)} dataset(s), {sum(len(d["islands"]) for d in datasets)} island(s).')
-    elif args.export:
-        args.export.write_text(build_page(datasets, markers, kinds), encoding='utf-8')
-        print(args.export.resolve())
-    else:
-        serve(args.data, args.port, open_browser=not args.no_browser)
 
 
 if __name__ == '__main__':

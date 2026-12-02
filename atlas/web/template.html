@@ -11,12 +11,12 @@ __STYLE__
 </head>
 <body>
 
-<svg id="map" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Hand-drawn map of the Valheim world" viewBox="__INITIAL__">
+<svg id="map" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Hand-drawn map of the Valheim world" >
   <defs>__PATTERNS__</defs>
   <rect id="waterBase" fill="#b0cbd2"/>
   <rect id="water" fill="url(#pat-ocean)"/>
-  <g id="land">__LAND__</g>
-  <g id="markers">__MARKERS__</g>
+  <g id="land"></g>
+  <g id="markers"></g>
   <g id="markerLayer"></g>
   <path id="draftShape"/>
   <path id="draftPoints"/>
@@ -24,8 +24,8 @@ __STYLE__
 
 <details id="legend" class="panel" open>
   <summary><h1>VALHEIM · NO MAP</h1></summary>
-  <small>Field atlas · islands: __COUNT__</small>
-  __LEGEND__
+  <small id="worldTitle"></small>
+  <div id="mapLegend"></div>
   <div id="markerLegend"></div>
 </details>
 
@@ -51,7 +51,7 @@ __STYLE__
   <button id="toggle">Markers</button>
   <button id="filters" aria-expanded="false">Filters</button>
   <button id="draw" aria-expanded="false">Draw</button>
-  <button id="reload">Reload</button>
+  <button id="worlds" aria-expanded="false">World</button>
 </div>
 
 <aside id="filterPanel" class="panel" hidden>
@@ -60,7 +60,24 @@ __STYLE__
   <label><input id="hideDone" type="checkbox"> Hide completed</label>
 </aside>
 
-<aside id="drawPanel" class="panel" hidden>
+<aside id="worldPanel" class="panel side" hidden>
+  <h2>World</h2>
+  <select id="world" aria-label="World"></select>
+  <div class="row">
+    <button id="worldNew">New</button>
+    <button id="worldRename">Rename</button>
+    <button id="worldDelete">Delete</button>
+  </div>
+  <small id="worldHint"></small>
+</aside>
+
+<div id="problem" class="panel" role="alert" hidden>
+  <h2>This world cannot be shown</h2>
+  <pre id="problemText"></pre>
+  <small>Fix the file: the map comes back by itself.</small>
+</div>
+
+<aside id="drawPanel" class="panel side" hidden>
   <h2>Draw the map</h2>
   <div class="row">
     <select id="drawArea" aria-label="Area"></select>
@@ -76,7 +93,7 @@ __STYLE__
     <button data-tool="erase" aria-pressed="false">Erase</button>
   </div>
   <select id="drawBiome" aria-label="Biome"></select>
-  <input id="drawName" type="text" maxlength="80" autocomplete="off" placeholder="Island name (optional)">
+  <input id="drawName" type="text" maxlength="120" autocomplete="off" placeholder="Island name (optional)">
   <small id="drawHint"></small>
   <div class="row">
     <button id="drawUndo" title="Ctrl+Z">Undo</button>
@@ -101,6 +118,7 @@ __STYLE__
     <input id="markerName" type="text" maxlength="120" required autocomplete="off" placeholder="e.g. Burial Chambers">
     <label id="markerDoneRow"><input id="markerDone" type="checkbox"> Completed / cleared</label>
     <small id="dialogPosition"></small>
+    <small id="dialogError" role="alert"></small>
     <div class="actions">
       <button id="deleteMarker" type="button" hidden>Delete</button>
       <button id="cancelMarker" type="button">Cancel</button>
