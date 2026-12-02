@@ -9,17 +9,28 @@ The atlas does not read the seed, save files or in-game coordinates — the map 
 You need Python 3.9 or newer and a modern browser.
 
 1. Open a terminal in the project folder.
-2. Run `python map.py` (Windows: `py map.py`; macOS/Linux: `python3 map.py`). On Windows you can also double-click `start.bat`.
+2. Run `python map.py` (Windows: `py map.py`; macOS/Linux: `python3 map.py`).
 3. A browser opens with the map. If it does not, copy the `http://127.0.0.1:...` address from the terminal.
 4. To stop the server, press Ctrl+C in the terminal.
 
 Keep the terminal open while you use the map. The server listens on `127.0.0.1` only, so it is reachable from this computer alone.
 
+### As an application
+
+`ValheimAtlas.exe` is the same atlas in one file: it needs no Python and opens in a window of its own instead of a browser. Closing the window stops it.
+
+- **The window** is drawn by WebView2, the web view that comes with Windows 10 and 11.
+- **The world** is the same folder the script uses, described below.
+- **What the window caches** goes to `%LOCALAPPDATA%\ValheimAtlas\window`, which is emptied when the window is closed.
+- **Building it:** `python -m pip install pyinstaller pywebview`, then run `build.bat`; the result is `dist\ValheimAtlas.exe`. Windows may warn about an unsigned program the first time it is started.
+
+The same window is available without building anything: `python -m pip install pywebview`, then `python map.py --app`. This is the only place the atlas uses a package outside the standard library; everything else runs without it.
+
 ## Your world
 
-A world is a folder of JSON geography datasets. The `data/` folder is used by default.
+A world is a folder of JSON geography datasets. By default it is `%APPDATA%\ValheimAtlas\data` on Windows (paste that into the Explorer address bar to open it) and `~/.local/share/ValheimAtlas/data` elsewhere; the folder is created on the first start.
 
-- **Start your own world:** empty the `data/` folder (or point `--data` at a new one) and draw the map in the browser, or put your own datasets there. An empty folder is an empty sea. The format is described below.
+- **Start your own world:** start the atlas and draw the map, or put your own datasets into the world folder. An empty folder is an empty sea. The format is described below.
 - **Keep several worlds:** store each one in its own folder and run `python map.py --data path/to/folder`. Personal markers are stored in the same folder, so worlds never mix.
 - **Add a discovery:** create a new area in the browser, or put each new independent group of islands into a separate file. Files are read in name order with numbers compared as numbers, so `area_2.json` comes before `area_10.json`.
 - **Refine old geography:** replace the file with a new revision. Two datasets with the same `id` in one folder are an error, so keep backups outside the world folder.
@@ -182,6 +193,7 @@ python map.py --data path/to/folder     # another world
 python map.py --check                   # validate the datasets and exit
 python map.py --export map.html         # save the map as a single HTML file
 python map.py --port 8765 --no-browser  # fixed port, do not open the browser
+python map.py --app                     # a window of its own; closing it stops the atlas
 ```
 
 - `--check` validates fields, types and identifiers. It does not judge geometry: overlapping coastlines and plausible outlines are up to you.
@@ -191,7 +203,7 @@ python map.py --port 8765 --no-browser  # fixed port, do not open the browser
 
 ```
 map.py               # entry point: argument parsing
-start.bat            # launcher for Windows
+build.bat            # builds dist\ValheimAtlas.exe with PyInstaller
 atlas/
   catalog.py         # catalogs: biomes, colours, marker kinds
   validation.py      # shared checks for numbers, coordinates, outlines
@@ -203,8 +215,7 @@ atlas/
   svg.py             # rendering of land, markers, patterns and the legend
   page.py            # building the self-contained HTML page
   server.py          # local HTTP server
-  web/               # template.html, style.css, app.js (inlined into the page)
-data/                # default world folder: datasets, markers.json and kinds.json
+  web/               # template.html, style.css, app.js, icon.svg (inlined into the page); icon.ico for the exe
 tests/
   helpers.py         # shared fixtures: a dataset builder, a temporary folder
   unit/              # unit tests, one file per atlas module
