@@ -2,6 +2,7 @@
 import json
 import re
 from pathlib import Path
+from urllib.parse import quote
 
 from .catalog import BIOMES, KIND_GROUPS, KINDS, LAND_BIOMES
 from .svg import esc, patterns, render
@@ -30,6 +31,7 @@ def build_page(datasets, markers, custom_kinds=None, live=False, state=None):
     x, y, w, h = scene.bounds
     extent = [x - MARGIN_X, y - MARGIN_Y, w + 2 * MARGIN_X, h + 2 * MARGIN_Y]
     parts = {
+        'ICON': quote(_asset('icon.svg')),
         'STYLE': _asset('style.css'),
         'SCRIPT': _asset('app.js'),
         'CONFIG': _script_json({'extent': extent, 'home': scene.home, 'markers': markers,

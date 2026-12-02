@@ -6,7 +6,8 @@
 // areas are the datasets themselves, in file order, each with the name of its file,
 // worldState is a fingerprint of the world folder and its dataset files.
 const { extent, home, live, kindGroups, customKinds, biomes, areas, state: worldState } = window.ATLAS;
-const kinds = Object.assign({}, ...Object.values(kindGroups), customKinds);
+// No prototype: a kind may be called "constructor", and must not be found where there is none.
+const kinds = Object.assign(Object.create(null), ...Object.values(kindGroups), customKinds);
 let personal = window.ATLAS.markers;
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -40,7 +41,7 @@ const addButton = $('#add');
 const view = { cx: 0, cy: 0, scale: 1, visible: true };
 const filters = { hiddenKinds: new Set(), hideDone: false };
 // map is null for a personal marker, or {areaId, islandId, marker} for a marker of a dataset.
-const editor = { id: null, position: null, map: null };
+const editor = { id: null, position: null, map: null, busy: false };
 const save = { dirty: false, busy: false, revision: 0 };
 // tool: 'island' | 'region' | 'marker' | 'edit' | 'erase' | null. draft: {kind, area, island, region, points} or null.
 // undo/redo hold earlier point lists of the draft; hover is the cursor while drawing a new shape.
@@ -321,7 +322,13 @@ async function submitEditor(e) {
     nameInput.reportValidity();
     return;
   }
-  if (!kindInput.value && !(await createKind())) return;
+  if (!kindInput.value) {
+    if (editor.busy) return; // a second Enter while the new kind is being saved
+    editor.busy = true;
+    const made = await createKind();
+    editor.busy = false;
+    if (!made) return;
+  }
   if (editor.map) {
     dialog.close();
     return saveMapMarker(editor.map, { kind: kindInput.value, label }, editor.position);

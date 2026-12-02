@@ -93,11 +93,21 @@ class AtlasHandler(BaseHTTPRequestHandler):
         pass
 
 
-def serve(data_dir, port=0, open_browser=True):
+def serve(data_dir, port=0, open_browser=True, window=None):
+    """window: a function that shows the url in a window and returns once it is closed.
+
+    With it the atlas is an application: it lives exactly as long as that window.
+    """
     data_dir.mkdir(parents=True, exist_ok=True)  # a new world starts as an empty folder
     with AtlasServer(port, data_dir) as server:
         url = server.origin + '/'
         print(f'Valheim atlas: {url}\nCtrl+C — stop', flush=True)
+        if window:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                return window(url)
+            finally:
+                server.shutdown()
         if open_browser:
             threading.Timer(.3, lambda: webbrowser.open(url)).start()
         try:
