@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="__LANG__">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-<title>Valheim — Traveller's Atlas</title>
+<title>{{page.title}}</title>
 <link rel="icon" href="data:image/svg+xml,__ICON__">
 <style>
 __STYLE__
@@ -11,7 +11,7 @@ __STYLE__
 </head>
 <body>
 
-<svg id="map" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Hand-drawn map of the Valheim world" >
+<svg id="map" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{{map.label}}">
   <defs>__PATTERNS__</defs>
   <rect id="waterBase" fill="#b0cbd2"/>
   <rect id="water" fill="url(#pat-ocean)"/>
@@ -23,106 +23,107 @@ __STYLE__
 </svg>
 
 <details id="legend" class="panel" open>
-  <summary><h1>VALHEIM · NO MAP</h1></summary>
+  <summary><h1>{{legend.title}}</h1></summary>
   <small id="worldTitle"></small>
   <div id="mapLegend"></div>
   <div id="markerLegend"></div>
 </details>
 
-<svg id="compass" viewBox="0 0 100 100" aria-label="North is up">
+<svg id="compass" viewBox="0 0 100 100" aria-label="{{compass.label}}">
   <g stroke="#36535c" fill="#36535c">
     <path d="M50 17 L42 47 L50 40 L58 47Z"/>
     <path d="M50 40 V80 M20 47 H80" stroke-width="1.5"/>
     <g stroke="none" text-anchor="middle" font-size="13" font-weight="700">
-      <text x="50" y="13">N</text><text x="50" y="96">S</text><text x="10" y="51">W</text><text x="90" y="51">E</text>
+      <text x="50" y="13">{{compass.n}}</text><text x="50" y="96">{{compass.s}}</text><text x="10" y="51">{{compass.w}}</text><text x="90" y="51">{{compass.e}}</text>
     </g>
   </g>
 </svg>
 
-<div id="help">Wheel — zoom · drag — pan · double click — new marker · right click — edit</div>
+<div id="help">{{help}}</div>
 <div id="status"></div>
 
 <div id="tools" class="panel">
-  <button class="zoom" id="minus" title="Zoom out">−</button>
-  <button class="zoom" id="plus" title="Zoom in">+</button>
-  <button id="fit">Whole map</button>
-  <button id="home">Home</button>
-  <button id="add" aria-pressed="false">+ Marker</button>
-  <button id="toggle">Markers</button>
-  <button id="filters" aria-expanded="false">Filters</button>
-  <button id="draw" aria-expanded="false">Draw</button>
-  <button id="worlds" aria-expanded="false">World</button>
+  <button class="zoom" id="minus" title="{{tools.zoom_out}}">−</button>
+  <button class="zoom" id="plus" title="{{tools.zoom_in}}">+</button>
+  <button id="fit">{{tools.fit}}</button>
+  <button id="home">{{tools.home}}</button>
+  <button id="add" aria-pressed="false">{{tools.add}}</button>
+  <button id="toggle">{{tools.markers}}</button>
+  <button id="filters" aria-expanded="false">{{tools.filters}}</button>
+  <button id="draw" aria-expanded="false">{{tools.draw}}</button>
+  <button id="worlds" aria-expanded="false">{{tools.world}}</button>
 </div>
 
 <aside id="filterPanel" class="panel" hidden>
-  <h2>Show markers</h2>
+  <h2>{{filters.title}}</h2>
   <div id="filterList"></div>
-  <label><input id="hideDone" type="checkbox"> Hide completed</label>
+  <label><input id="hideDone" type="checkbox"> {{filters.hide_done}}</label>
 </aside>
 
 <aside id="worldPanel" class="panel side" hidden>
-  <h2>World</h2>
-  <select id="world" aria-label="World"></select>
+  <h2>{{world.title}}</h2>
+  <select id="world" aria-label="{{world.title}}"></select>
   <div class="row">
-    <button id="worldNew">New</button>
-    <button id="worldRename">Rename</button>
-    <button id="worldDelete">Delete</button>
+    <button id="worldNew">{{common.new}}</button>
+    <button id="worldRename">{{common.rename}}</button>
+    <button id="worldDelete">{{common.delete}}</button>
   </div>
   <small id="worldHint"></small>
+  <label class="row">{{world.language}} <select id="language" aria-label="{{world.language}}"></select></label>
 </aside>
 
 <div id="problem" class="panel" role="alert" hidden>
-  <h2>This world cannot be shown</h2>
+  <h2>{{problem.title}}</h2>
   <pre id="problemText"></pre>
-  <small>Fix the file: the map comes back by itself.</small>
+  <small>{{problem.hint}}</small>
 </div>
 
 <aside id="drawPanel" class="panel side" hidden>
-  <h2>Draw the map</h2>
+  <h2>{{draw.title}}</h2>
+  <select id="drawArea" aria-label="{{draw.area}}"></select>
   <div class="row">
-    <select id="drawArea" aria-label="Area"></select>
-    <button id="areaNew">New</button>
-    <button id="areaRename">Rename</button>
-    <button id="areaDelete">Delete</button>
+    <button id="areaNew">{{common.new}}</button>
+    <button id="areaRename">{{common.rename}}</button>
+    <button id="areaDelete">{{common.delete}}</button>
   </div>
   <div class="row">
-    <button data-tool="island" aria-pressed="false">Island</button>
-    <button data-tool="region" aria-pressed="false">Region</button>
-    <button data-tool="marker" aria-pressed="false">Marker</button>
-    <button data-tool="edit" aria-pressed="false">Edit</button>
-    <button data-tool="erase" aria-pressed="false">Erase</button>
+    <button data-tool="island" aria-pressed="false">{{tool.island}}</button>
+    <button data-tool="region" aria-pressed="false">{{tool.region}}</button>
+    <button data-tool="marker" aria-pressed="false">{{tool.marker}}</button>
+    <button data-tool="edit" aria-pressed="false">{{tool.edit}}</button>
+    <button data-tool="erase" aria-pressed="false">{{tool.erase}}</button>
   </div>
-  <select id="drawBiome" aria-label="Biome"></select>
-  <input id="drawName" type="text" maxlength="120" autocomplete="off" placeholder="Island name (optional)">
+  <select id="drawBiome" aria-label="{{draw.biome}}"></select>
+  <input id="drawName" type="text" maxlength="120" autocomplete="off" placeholder="{{draw.name}}">
   <small id="drawHint"></small>
   <div class="row">
-    <button id="drawUndo" title="Ctrl+Z">Undo</button>
-    <button id="drawRedo" title="Ctrl+Y">Redo</button>
-    <button id="drawCancel" title="Esc">Cancel</button>
-    <button id="drawFinish" title="Enter">Finish</button>
+    <button id="drawUndo" title="Ctrl+Z">{{draw.undo}}</button>
+    <button id="drawRedo" title="Ctrl+Y">{{draw.redo}}</button>
+    <button id="drawCancel" title="Esc">{{common.cancel}}</button>
+    <button id="drawFinish" title="Enter">{{draw.finish}}</button>
   </div>
 </aside>
 
-<div id="saveState" role="status" hidden><span id="saveMessage"></span><button id="retrySave" hidden>Retry</button></div>
+<div id="saveState" role="status" hidden><span id="saveMessage"></span><button id="retrySave" hidden>{{common.retry}}</button></div>
 
 <dialog id="markerDialog">
   <form id="markerForm">
-    <h2 id="dialogTitle">New marker</h2>
-    <label for="markerKind">Kind</label>
+    <h2 id="dialogTitle">{{dialog.new_marker}}</h2>
+    <label for="markerKind">{{dialog.kind}}</label>
     <select id="markerKind"></select>
     <div id="newKind" hidden>
-      <input id="kindLabel" type="text" maxlength="40" autocomplete="off" placeholder="Name of the new kind" aria-label="Name of the new kind">
-      <input id="kindIcon" type="text" maxlength="8" autocomplete="off" placeholder="Icon 🙂" aria-label="Icon of the new kind">
+      <input id="kindLabel" type="text" maxlength="40" autocomplete="off" placeholder="{{dialog.kind_name}}" aria-label="{{dialog.kind_name}}">
+      <input id="kindIcon" type="text" maxlength="8" autocomplete="off" placeholder="{{dialog.kind_icon_placeholder}}" aria-label="{{dialog.kind_icon}}">
     </div>
-    <label for="markerName">Label</label>
-    <input id="markerName" type="text" maxlength="120" required autocomplete="off" placeholder="e.g. Burial Chambers">
-    <label id="markerDoneRow"><input id="markerDone" type="checkbox"> Completed / cleared</label>
+    <label for="markerName">{{dialog.label}}</label>
+    <input id="markerName" type="text" maxlength="120" required autocomplete="off" placeholder="{{dialog.label_placeholder}}">
+    <label id="markerDoneRow"><input id="markerDone" type="checkbox"> {{dialog.done}}</label>
     <small id="dialogPosition"></small>
     <small id="dialogError" role="alert"></small>
     <div class="actions">
-      <button id="deleteMarker" type="button" hidden>Delete</button>
-      <button id="cancelMarker" type="button">Cancel</button>
-      <button id="saveMarker" type="submit">Save</button>
+      <button id="deleteMarker" type="button" hidden>{{common.delete}}</button>
+      <button id="cancelMarker" type="button">{{common.cancel}}</button>
+      <button id="saveMarker" type="submit">{{common.save}}</button>
     </div>
   </form>
 </dialog>

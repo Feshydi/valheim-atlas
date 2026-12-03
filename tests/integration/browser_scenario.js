@@ -1,8 +1,8 @@
 // Scenario for test_browser.py. Runs inside the atlas page after app.js: acts as a user
 // (mouse, keyboard and touch events) and checks the resulting state. Writes the result
 // to the #test-result element, and the step it is at to #test-step all along. The page never
-// reloads; the one navigation, into a world created at the very end, carries the result across
-// in sessionStorage.
+// reloads but at the very end of a run: into a world just created, or after a language is chosen;
+// that one navigation carries the result across in sessionStorage.
 (async () => {
   const CARRY_KEY = 'atlas-test-carried';
   const carried = JSON.parse(sessionStorage.getItem(CARRY_KEY));
@@ -1260,6 +1260,17 @@
 
   const worldNames = () => [...$('#world').options].map((option) => option.value).join('|');
   const worldHint = () => $('#worldHint').textContent;
+  const languageCodes = () => [...$('#language').options].map((option) => option.value).join('|');
+  const chooseLanguageBySelect = (code) => {
+    $('#language').value = code;
+    fire($('#language'), new Event('change'));
+  };
+  const chooseUnknownLanguage = () => {
+    $('#language').append(new Option('?', 'xx'));
+    chooseLanguageBySelect('xx');
+    $('#language').lastChild.remove();
+    return settled();
+  };
 
   async function worlds() {
     $('#worlds').click();
@@ -1309,6 +1320,12 @@
     check('the server keeps the last world too', worldHint() === 'The last world cannot be deleted');
     check('refused changes leave the world as it is', scene.world === 'Midgard' && worldNames() === 'Midgard'
       && location.search === '' && !leaving());
+    check('every language is offered, named in itself, with the one spoken chosen', languageCodes() === Object.keys(languages).join('|')
+      && $('#language').value === 'en' && $('#language').selectedOptions[0].textContent === 'English'
+      && document.documentElement.lang === 'en');
+    await chooseUnknownLanguage();
+    check('a language the atlas has no words for is refused with the reason, and the page stays as it is',
+      worldHint() === "Unknown language: 'xx'" && $('#language').value === 'en' && $('#worldHint').classList.contains('error'));
 
     state.expectWorld = 'Vanaheim';
     window.prompt = () => ' Vanaheim ';
@@ -1396,6 +1413,85 @@
     key('Escape');
   }
 
+  // ---------- Another language ----------
+
+  const fill = (key, params = {}) => texts[key].replace(/\{(\w+)\}/g, (_, name) => params[name]);
+  // Every text a person can see or hear: the text of the elements and the attributes that are read out or shown.
+  const visibleTexts = () => {
+    const found = [];
+    const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      if (!walker.currentNode.parentElement.closest('script, style, #test-step')) found.push(walker.currentNode.data);
+    }
+    for (const element of document.querySelectorAll('*')) {
+      for (const name of ['title', 'placeholder', 'aria-label', 'label']) {
+        if (element.hasAttribute(name)) found.push(element.getAttribute(name));
+      }
+    }
+    return found;
+  };
+  const unfilled = () => visibleTexts().filter((text) => /\{\{|\{\w+\}|undefined/.test(text));
+
+  async function russianPage() {
+    check('the page speaks the language the browser asks for', document.documentElement.lang === 'ru' && language === 'ru'
+      && texts['tools.fit'] !== 'Whole map' && document.title === texts['page.title']);
+    check('the buttons are labelled in it', $('#fit').textContent === texts['tools.fit'] && $('#home').textContent === texts['tools.home']
+      && $('#worldNew').textContent === texts['common.new'] && $('#add').textContent === texts['tools.add']
+      && $('#minus').title === texts['tools.zoom_out']);
+    check('the status line and the legend are in it', $('#status').textContent === fill('status.markers', { zoom: 100, count: 1 })
+      && $('#mapLegend').textContent.includes(texts['biome.meadows']) && !$('#mapLegend').textContent.includes('Meadows')
+      && $('#worldTitle').textContent === fill('world.line', { world: 'Midgard', count: 1 }));
+    check('so are the kinds of markers', kindInput.querySelector('optgroup').label === texts['group.places']
+      && kindInput.options[0].textContent === `🏠 ${texts['kind.home']}`);
+    let asked = '';
+    window.confirm = (text) => {
+      asked = text;
+      return false;
+    };
+    mouse('contextmenu', userMarker('m_a'));
+    $('#deleteMarker').click();
+    check('the editor and its questions are in it', asked === texts['marker.delete_confirm']
+      && $('#dialogTitle').textContent === texts['dialog.edit_marker'] && dialog.open);
+    $('#cancelMarker').click();
+
+    $('#draw').click();
+    check('the hints are in it', $('#drawHint').textContent === texts['hint.none']);
+    window.prompt = (text) => {
+      asked = text;
+      return 'Elsewhere';
+    };
+    // Every change the page sends meets a world changed elsewhere: the server's own refusal, each time.
+    failPosts(() => realFetch('/api/change', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ world: scene.world, base: 'stale', op: 'undo' }) }));
+    $('#areaNew').click();
+    await settled();
+    window.fetch = realFetch;
+    check('a change the server refuses says why in it', asked === texts['area.prompt']
+      && $('#drawHint').textContent === fill('save.not_saved', { reason: texts['error.conflict'] }) && areas.length === 1);
+    key('Escape');
+
+    $('#worlds').click();
+    window.prompt = () => 'a/b';
+    $('#worldNew').click();
+    await settled();
+    check('so does a world the server will not make', worldHint() === texts['error.world_name']);
+    await chooseUnknownLanguage();
+    check('and a language it does not know', worldHint() === fill('error.language', { value: "'xx'" }) && $('#language').value === 'ru');
+    check('no text is left without its words', unfilled().length === 0 && visibleTexts().length > 100);
+
+    state.phase = 'chosen';
+    chooseLanguageBySelect('en');
+    await sleep(5000);
+    throw Error('choosing a language did not make the page again');
+  }
+
+  // The page after the language was chosen: the browser still asks for Russian.
+  function chosenLanguage() {
+    check('the language chosen outweighs the one the browser asks for', document.documentElement.lang === 'en' && language === 'en'
+      && $('#language').value === 'en' && $('#fit').textContent === 'Whole map' && $('#status').textContent === '100% · markers: 1'
+      && scene.world === 'Midgard' && unfilled().length === 0);
+  }
+
   // ---------- The run ----------
 
   const markersAndView = () => run(checkInitialState, checkZoomAndKeys, checkPanAndPinch, checkFilters,
@@ -1442,8 +1538,10 @@
   });
   map.setPointerCapture = () => {}; // synthetic events have no real pointer
   try {
-    if (carried && carried.expectWorld !== scene.world) throw Error('the page was left for ' + location.href);
-    if (carried) await run(createdWorld);
+    if (carried?.phase === 'chosen') await run(chosenLanguage);
+    else if (carried && carried.expectWorld !== scene.world) throw Error('the page was left for ' + location.href);
+    else if (carried) await run(createdWorld);
+    else if (language !== 'en') await run(russianPage);
     else if (!live) await exportedPage();
     else if (scene.error) await run(brokenWorld);
     else await servedPage();

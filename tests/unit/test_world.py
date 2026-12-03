@@ -813,7 +813,7 @@ class WorldsTest(TempDirCase):
     def test_notes_and_trash_never_take_a_world_name(self):
         for name in ('settings.json', 'deleted', 'Run 1²', 'lock'):
             self.worlds.create(name)
-        self.worlds.remember('settings.json')
+        self.worlds.remember(world='settings.json')
         self.assertEqual(Worlds(self.root).default(), 'settings.json')
         self.worlds.delete('deleted')
         self.assertEqual(self.worlds.names(), ['lock', 'Run 1²', 'settings.json'])
@@ -824,10 +824,10 @@ class WorldsTest(TempDirCase):
         for name in ('North', 'South', 'West'):
             self.worlds.create(name)
         self.assertEqual(self.worlds.default(), 'North')
-        self.worlds.remember('South')
+        self.worlds.remember(world='South')
         self.assertEqual((self.worlds.default(), Worlds(self.root).default()), ('South', 'South'))
-        self.worlds.remember('West')
-        self.worlds.remember('West')
+        self.worlds.remember(world='West')
+        self.worlds.remember(world='West')
         self.assertEqual(Worlds(self.root).default(), 'West')
         self.assertEqual(self.worlds.names(), ['North', 'South', 'West'])  # the note is not a world
         self.worlds.delete('West')
@@ -836,8 +836,27 @@ class WorldsTest(TempDirCase):
                         '{"world": "../South"}', b'\xff\xfe'):
             self.put('worlds/.settings.json', damaged)
             self.assertEqual(self.worlds.default(), 'North', damaged)
-        self.worlds.remember('South')
+        self.worlds.remember(world='South')
         self.assertEqual(Worlds(self.root).default(), 'South')
+
+    def test_the_language_chosen_is_noted_beside_the_world_shown_last(self):
+        for name in ('North', 'South'):
+            self.worlds.create(name)
+        self.worlds.remember(world='North')  # the world shown anyway: a fresh folder of worlds stays untouched
+        self.assertEqual((self.worlds.settings(), self.listing()), ({}, ['North', 'South']))
+        self.worlds.remember(language='ru')
+        self.worlds.remember(world='South')
+        self.assertEqual(Worlds(self.root).settings(), {'language': 'ru', 'world': 'South'})
+        for bad in ('xx', 'RU', 'ru-RU', '', None, 5, [], ['ru'], {'ru': 1}):
+            with self.assertRaisesRegex(ValueError, 'Unknown language', msg=repr(bad)):
+                self.worlds.remember(language=bad)
+        self.worlds.remember(language='en')
+        self.assertEqual(Worlds(self.root).settings(), {'language': 'en', 'world': 'South'})
+        for damaged in ('{broken', '[]', 'null', b'\xff\xfe'):
+            self.put('worlds/.settings.json', damaged)
+            self.assertEqual(self.worlds.settings(), {}, damaged)
+        self.worlds.remember(language='ru')
+        self.assertEqual(Worlds(self.root).settings(), {'language': 'ru'})
 
 
 # One process trying to save an area: it says it is ready, waits for the word, then says how it went.

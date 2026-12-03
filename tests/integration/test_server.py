@@ -12,9 +12,10 @@ from unittest import mock
 from urllib.parse import quote
 
 from atlas import server as server_module
+from atlas.i18n import Problem, say, words
 from atlas.server import AtlasServer, serve
 from atlas.storage import LOCK_FILE, MAX_FILE
-from atlas.world import World
+from atlas.world import Conflict, NotFound, World
 from tests.helpers import AMBER, BAD_WORLD_NAMES, DRAWN_ISLAND, MARKER, TempDirCase, dataset, kinds_doc, markers_doc, page_config, tree
 
 SCENE_KEYS = {'world', 'worlds', 'etag', 'revision', 'undo', 'redo', 'extent', 'home', 'land', 'pins', 'legend', 'count',
@@ -202,6 +203,8 @@ class PageAndSceneTest(ServerCase):
             (400, self.request('POST', '/api/change', b'{broken', **json_type)),
             (400, self.request('POST', '/api/worlds', b'{}', **json_type)),
             (200, self.request('POST', '/api/worlds', b'{"op": "create", "name": "East"}', **json_type)),
+            (200, self.request('POST', '/api/settings', b'{"language": "en"}', **json_type)),
+            (400, self.request('POST', '/api/settings', b'{"language": "xx"}', **json_type)),
             (403, self.request('GET', '/api/scene?world=North', Sec_Fetch_Site='cross-site')),
             (404, self.request('GET', '/nowhere')),
             (501, self.request('PUT', '/api/change', change, **json_type)),
@@ -341,6 +344,7 @@ class ChangeTest(ServerCase):
     def test_post_rejects_requests_that_are_not_the_page_s_own(self):
         good = json.dumps({'world': 'North', 'base': self.scene()['revision'], 'op': 'marker', 'marker': MARKER}).encode()
         create = json.dumps({'op': 'create', 'name': 'East'}).encode()
+        language = json.dumps({'language': 'ru'}).encode()
         before = tree(self.root)
         cases = [
             ('origin', {'Origin': 'http://evil.example'}),
@@ -356,7 +360,7 @@ class ChangeTest(ServerCase):
             ('JSON required', {'Content_Type': 'application/x-www-form-urlencoded'}),
             ('JSON required', {'Content_Type': 'multipart/form-data'}),
         ]
-        for path, body in (('/api/change', good), ('/api/worlds', create)):
+        for path, body in (('/api/change', good), ('/api/worlds', create), ('/api/settings', language)):
             for message, headers in cases:
                 code, _, text = self.request('POST', path, body, **{'Content_Type': 'application/json', **headers})
                 self.assertEqual(code, 400, (path, headers))
@@ -432,7 +436,8 @@ class Round2Test(ServerCase):
         for site in ('cross-site', 'same-site'):
             self.assertEqual(self.request('GET', '/?world=Other', Sec_Fetch_Site=site)[0], 403, site)
             for path, body in (('/api/worlds', {'op': 'create', 'name': 'East'}), ('/api/worlds', {'op': 'delete', 'name': 'Other'}),
-                               ('/api/change', {'world': 'Other', 'base': self.scene('Other')['revision'], 'op': 'new_area', 'name': 'New'})):
+                               ('/api/change', {'world': 'Other', 'base': self.scene('Other')['revision'], 'op': 'new_area', 'name': 'New'}),
+                               ('/api/settings', {'language': 'ru'})):
                 code, reply = self.post(path, body, Sec_Fetch_Site=site)
                 self.assertEqual((code, reply), (400, {'error': 'Request origin not allowed'}), (site, path))
         self.assertEqual(tree(self.root), before)
@@ -497,6 +502,111 @@ class Round2Test(ServerCase):
         self.assertEqual(self.shown_by_page('/?world=' + quote('Run 1²'))['scene']['world'], 'Run 1²')
         self.assertEqual(self.post('/api/worlds', {'op': 'rename', 'name': 'run 1²', 'to': 'Run 2³'}), (200, {'world': 'Run 2³'}))
         self.assertEqual(self.scene('Run 2³')['worlds'], ['North', 'Run 2³', 'South'])
+
+
+RU = 'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7'
+
+
+class LanguageTest(ServerCase):
+    def page(self, path='/', **headers):
+        code, _, text = self.request('GET', path, **headers)
+        self.assertEqual(code, 200, text[:200])
+        return text, page_config(text)
+
+    def settings(self, language, **headers):
+        return self.post('/api/settings', {'language': language}, **headers)
+
+    def test_the_page_speaks_the_language_the_browser_asks_for(self):
+        ru = words('ru')
+        for accept, language in ((RU, 'ru'), ('ru', 'ru'), ('de, ru;q=0.5', 'ru'), ('de, fr', 'en'), ('en-GB, ru', 'en'), ('', 'en'), (None, 'en')):
+            text, config = self.page(**({} if accept is None else {'Accept_Language': accept}))
+            said = words(language)
+            self.assertIn(f'<html lang="{language}">', text, accept)
+            self.assertIn(f'<button id="fit">{said["tools.fit"]}</button>', text, accept)
+            self.assertIn(f'<span>{said["biome.meadows"]}</span>', config['scene']['legend'], accept)
+            self.assertEqual((config['language'], config['texts']), (language, said), accept)
+        self.assertNotEqual(ru['tools.fit'], words('en')['tools.fit'])
+        scene = self.get('/api/scene?world=North', Accept_Language=RU)[1]
+        self.assertIn(f'<span>{ru["biome.meadows"]}</span>', scene['legend'])
+        self.assertFalse((self.root / '.settings.json').exists())  # what the browser asks for is not noted
+
+    def test_the_first_world_is_named_in_the_language_of_the_first_page(self):
+        for accept, name in ((RU, words('ru')['world.first']), ('en', 'My world')):
+            shutil.rmtree(self.root)
+            self.assertEqual(self.page(Accept_Language=accept)[1]['scene']['world'], name, accept)
+            self.assertEqual([p.name for p in self.root.iterdir()], [name], accept)
+        self.assertNotEqual(words('ru')['world.first'], 'My world')
+
+    def test_errors_are_said_in_the_language_asked_for(self):
+        def said(problem):
+            self.assertNotEqual(say(problem, 'ru'), str(problem))
+            return {'error': say(problem, 'ru')}
+
+        base = self.scene()['revision']
+        self.assertEqual(self.change('new_area', name='New')[0], 200)
+        stale = {'world': 'North', 'base': base, 'op': 'new_area', 'name': 'Late'}
+        self.assertEqual(self.post('/api/change', stale, Accept_Language=RU), (409, said(Conflict())))
+        self.assertEqual(self.post('/api/change', {**stale, 'world': 'Gone'}, Accept_Language=RU), (404, said(NotFound('Gone'))))
+        self.assertEqual(self.post('/api/worlds', {'op': 'create', 'name': '../x'}, Accept_Language=RU), (400, said(Problem('error.world_name'))))
+        self.assertEqual(self.post('/api/worlds', {'op': 'create', 'name': 'north'}, Accept_Language=RU),
+                         (400, said(Problem('error.world_exists', name='north'))))
+        self.assertEqual(self.post('/api/change', {'world': 'North'}, Accept_Language=RU, Content_Type='text/plain'), (400, said(Problem('error.json'))))
+        self.assertEqual(self.get('/nowhere', Accept_Language=RU), (404, said(Problem('error.no_page'))))
+        self.assertEqual(self.get('/', Accept_Language=RU, Sec_Fetch_Site='cross-site'), (403, said(Problem('error.not_here'))))
+        self.assertEqual(self.post('/api/change', stale), (409, {'error': str(Conflict())}))
+        with mock.patch.object(self.server, 'handle_error'), mock.patch('atlas.server.scene', side_effect=RuntimeError('boom')):
+            self.assertEqual(self.get('/api/scene?world=North', Accept_Language=RU),
+                             (500, said(Problem('error.internal', reason='RuntimeError: boom'))))
+        self.put('worlds/North/02.json', dataset(id='second', bounds=[0, 0, 0, 0]))
+        expected = say(Problem('error.in_file', file='02.json', reason=Problem('error.bounds')), 'ru')
+        self.assertEqual(self.get('/api/scene?world=North', Accept_Language=RU)[1]['error'], expected)
+        self.assertEqual(self.page(Accept_Language=RU)[1]['scene']['error'], expected)
+
+    def test_the_language_chosen_is_kept_and_outweighs_the_browser(self):
+        self.assertEqual(self.page('/?world=South')[1]['scene']['world'], 'South')
+        self.assertEqual(self.settings('ru', Accept_Language='en'), (200, {}))
+        self.assertEqual(json.loads((self.root / '.settings.json').read_text(encoding='utf-8')), {'world': 'South', 'language': 'ru'})
+        for headers in ({}, {'Accept_Language': 'en'}, {'Accept_Language': RU}):
+            text, config = self.page(**headers)
+            self.assertEqual((config['language'], config['scene']['world']), ('ru', 'South'), headers)
+            self.assertIn('<html lang="ru">', text)
+        self.assertEqual(self.settings('xx'), (400, {'error': say(Problem('error.language', value="'xx'"), 'ru')}))
+        self.assertEqual(self.settings('en', Accept_Language=RU), (200, {}))
+        self.assertEqual(self.page(Accept_Language=RU)[1]['language'], 'en')
+        with AtlasServer(0, self.root) as restarted:
+            self.assertEqual(restarted.worlds.settings(), {'world': 'South', 'language': 'en'})
+
+    def test_a_language_there_is_no_dictionary_of_is_refused_and_changes_nothing(self):
+        self.assertEqual(self.settings('ru')[0], 200)
+        before = tree(self.root)
+        for body in ({'language': 'xx'}, {'language': 'RU'}, {'language': 'ru-RU'}, {'language': ''}, {'language': None},
+                     {'language': 5}, {'language': []}, {'language': ['ru']}, {'language': {'ru': 1}}, {}, [], None, 'ru'):
+            code, reply = self.post('/api/settings', body)
+            self.assertEqual((code, reply.keys()), (400, {'error'}), body)
+        self.assertEqual(tree(self.root), before)
+        self.assertEqual(self.page(Accept_Language='en')[1]['language'], 'ru')
+
+    def test_a_language_note_that_is_not_text_is_as_if_there_were_none(self):
+        for damaged in ({'language': ['ru']}, {'language': {'ru': 1}}, {'language': 5}):
+            self.put('worlds/.settings.json', damaged)
+            self.assertEqual(self.page(Accept_Language=RU)[1]['language'], 'ru', damaged)
+            self.assertEqual(self.request('GET', '/api/scene?world=North', Accept_Language='en')[0], 200, damaged)
+            self.assertEqual(self.settings('en'), (200, {}), damaged)  # and the page can still put it right
+
+    def test_a_scene_seen_in_one_language_is_news_in_another(self):
+        def answer(etag, **headers):
+            return self.request('GET', '/api/scene?world=North', If_None_Match=etag, **headers)[0]
+
+        english, russian = self.scene()['etag'], self.get('/api/scene?world=North', Accept_Language=RU)[1]['etag']
+        self.assertNotEqual(english, russian)
+        self.assertEqual((answer(english), answer(english, Accept_Language=RU)), (304, 200))
+        self.assertEqual((answer(russian, Accept_Language=RU), answer(russian)), (304, 200))
+        self.assertEqual(self.settings('ru')[0], 200)
+        self.assertEqual((answer(english), answer(russian)), (200, 304))
+        self.put('worlds/North/01.json', '{broken')
+        broken = {language: self.get('/api/scene?world=North', Accept_Language=language)[1]['etag'] for language in ('en', RU)}
+        self.assertEqual(broken['en'], broken[RU])  # the language chosen outweighs the header here too
+        self.assertEqual(answer(broken[RU], Accept_Language='en'), 304)
 
 
 class WorldsApiTest(ServerCase):

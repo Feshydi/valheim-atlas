@@ -6,6 +6,7 @@ import runpy
 from unittest import mock
 
 import map as cli
+from atlas.i18n import words
 from tests.helpers import AMBER, MARKER, ROOT, TempDirCase, dataset, kinds_doc, markers_doc, page_config, tree
 
 
@@ -74,6 +75,31 @@ class CliTest(TempDirCase):
         self.put('worlds/.settings.json', {'world': 'South'})
         self.run_cli('--export', str(target))
         self.assertEqual(page_config(target.read_text(encoding='utf-8'))['scene']['world'], 'South')
+
+    def test_export_speaks_the_language_asked_for_else_the_one_chosen_in_the_atlas(self):
+        target = self.tmp / 'out.html'
+
+        def exported(*args):
+            self.run_cli('--export', str(target), *args)
+            page = target.read_text(encoding='utf-8')
+            config = page_config(page)
+            self.assertIn(f'<html lang="{config["language"]}">', page)
+            self.assertIn(f'<span>{words(config["language"])["biome.meadows"]}</span>', config['scene']['legend'])
+            self.assertEqual(config['texts'], words(config['language']))
+            return config['language']
+
+        self.assertEqual([exported(), exported('--language', 'ru'), exported('--language', 'en')], ['en', 'ru', 'en'])
+        self.put('worlds/.settings.json', {'language': 'ru'})
+        self.assertEqual([exported(), exported('--language', 'en')], ['ru', 'en'])
+        for damaged in ({'language': 'xx'}, {'language': 5}, {'language': ['ru']}, {'language': {'ru': 1}}, '{broken'):
+            self.put('worlds/.settings.json', damaged)
+            self.assertEqual(exported(), 'en', damaged)
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors), self.assertRaises(SystemExit) as caught:
+            self.run_cli('--export', str(self.tmp / 'other.html'), '--language', 'xx')
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn("invalid choice: 'xx'", errors.getvalue())
+        self.assertFalse((self.tmp / 'other.html').exists())
 
     def test_serve_arguments(self):
         with mock.patch.object(cli, 'serve') as serve_mock:

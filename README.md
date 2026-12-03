@@ -1,5 +1,7 @@
 # Valheim Atlas
 
+**English** · [Русский](README.ru.md)
+
 A hand-drawn map for playing Valheim without the in-game map. You draw the lands you have discovered as you find them — islands, biomes, mountains, the places that matter — and mark whatever you want to come back to. Keep one map for each Valheim world you play.
 
 The atlas does not read the seed, save files or in-game coordinates: the map holds only what you put on it. It works offline.
@@ -14,9 +16,13 @@ The first time, Windows SmartScreen may warn that the program is not signed: cho
 
 Your maps are kept in `%APPDATA%\ValheimAtlas\worlds`, so a newer version of the atlas finds them where the old one left them.
 
+## Language
+
+The atlas speaks English and Russian. It starts in the language of your system; to change it, open "World" and pick another one under "Language".
+
 ## Worlds
 
-The atlas keeps any number of worlds: one for each Valheim world you play. Each is a folder of its own inside the worlds folder, `%APPDATA%\ValheimAtlas\worlds` (paste that into the Explorer address bar to open it). The first start creates an empty world called "My world".
+The atlas keeps any number of worlds: one for each Valheim world you play. Each is a folder of its own inside the worlds folder, `%APPDATA%\ValheimAtlas\worlds` (paste that into the Explorer address bar to open it). The first start creates an empty world called "My world" (in Russian, «Мой мир»).
 
 The "World" button opens the list of worlds:
 
@@ -44,7 +50,7 @@ Everything that changes a world goes through one door, and the rule at that door
 - **Pan:** drag with the left button, or use the arrow keys.
 - **Whole map:** the "Whole map" button or the `0` key.
 - **Home:** centres the map on the first `home` marker from the datasets. The button is disabled if there is none.
-- **Markers:** the "Markers" button shows and hides all points; "Filters" filters them by kind and by the "completed" flag.
+- **Markers:** the "Markers" button shows and hides all points; "Filters" shows or hides them by kind, and can hide the completed ones.
 - **Touch screen:** drag with one finger, zoom with two. Not tested on a physical touch device.
 
 The legend lists the biomes present on the map, each drawn with its map pattern, plus the ocean, and below them the marker icons in use: those from the datasets and those of your personal markers. North is always up.
@@ -105,6 +111,7 @@ python map.py --world "My world"        # open this world rather than the one op
 python map.py --data path/to/folder     # another worlds folder
 python map.py --check                   # validate every world and exit; with --world, only that one
 python map.py --export map.html         # save a world as a single HTML file (--world picks which)
+python map.py --export map.html --language ru  # ... in another language
 python map.py --port 8765 --no-browser  # fixed port, do not open the browser (the exe always opens its window)
 python map.py --app                     # a window of its own; closing it stops the atlas
 ```
@@ -114,7 +121,7 @@ python map.py --app                     # a window of its own; closing it stops 
 
 ## Building the exe
 
-`python -m pip install pyinstaller pywebview`, then run `build.bat`; the result is `dist\ValheimAtlas.exe`. The window is drawn by WebView2, which comes with Windows 10 and 11. goes to `%LOCALAPPDATA%\ValheimAtlas\window`. Nothing of yours is kept there, and it can be deleted at any time.
+`python -m pip install pyinstaller pywebview`, then run `build.bat`; the result is `dist\ValheimAtlas.exe`. The window is drawn by WebView2, which comes with Windows 10 and 11. What the window caches goes to `%LOCALAPPDATA%\ValheimAtlas\window`. Nothing of yours is kept there, and it can be deleted at any time.
 
 ## Inside a world folder
 
@@ -130,6 +137,20 @@ A new area is saved in the folder of the world as `area_1.json`, `area_2.json` a
 An outline written by hand has no editable points, so the first time you edit it the editor places points along it, and on saving the outline is redrawn through them — very close to the original, but not identical. Islands you do not touch keep their outlines exactly.
 
 No file of a world may be larger than 8 MB. Files are read in name order with numbers compared as numbers, so `area_2.json` comes before `area_10.json`. Two datasets with the same `id` in one world are an error.
+
+## Languages
+
+Every text the atlas shows, from the buttons to the names of biomes and marker kinds and the messages of the server, is in a dictionary: `atlas/locales/<code>.json`, one per language, `{"key": "text"}`. English (`en.json`) is the source and has every key; `{name}` in a text stands for a value filled in.
+
+To add a language:
+
+1. Copy `en.json` to `<code>.json`, where `<code>` is the two-letter code of the language as a browser asks for it (`de`, `fr`, `pl`, …).
+2. Translate the texts. Keep the keys, and keep every `{name}` placeholder of a text.
+3. Run the tests: they check that every dictionary has exactly the keys of `en.json`, with the same placeholders.
+
+Nothing else changes: the new language appears in the list at once, and a system in that language starts in it. A README in the language can sit next to this one as `README.<code>.md`.
+
+The command line (`--check`, errors on start) speaks English only.
 
 ## Data format (version 1)
 
@@ -246,6 +267,8 @@ map.py               # entry point: argument parsing
 build.bat            # builds dist\ValheimAtlas.exe with PyInstaller
 atlas/
   catalog.py         # catalogs: biomes, colours, marker kinds
+  i18n.py            # languages: picking one, putting messages in words
+  locales/           # the dictionaries, en.json and one file per other language
   validation.py      # shared checks for numbers, coordinates, text, outlines
   datasets.py        # what a dataset must look like
   markers.py         # what the list of personal markers must look like
@@ -256,7 +279,8 @@ atlas/
   page.py            # the page shell and the scene put into it
   server.py          # local HTTP server
   web/               # template.html, style.css, app.js, icon.svg (inlined into the page); icon.ico for the exe
-docs/                # the pictures in this README
+docs/                # the pictures in the README; docs/ru/ for README.ru.md
+README.ru.md         # this README in Russian
 tests/
   helpers.py         # shared fixtures: a dataset builder, a temporary folder
   unit/              # unit tests, one file per atlas module

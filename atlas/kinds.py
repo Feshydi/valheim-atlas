@@ -1,6 +1,7 @@
 """Marker kinds a player adds to a world: what the table kept in kinds.json must look like."""
 import re
 
+from .i18n import Problem, Term
 from .validation import text
 
 MAX_KINDS = 200
@@ -17,14 +18,14 @@ def number_of(kind):
 
 
 def validate_kind(label, icon):
-    return [text(label, 'Kind name', MAX_LABEL), text(icon, 'Kind icon', MAX_ICON)]
+    return [text(label, Term('term.kind_name'), MAX_LABEL), text(icon, Term('term.kind_icon'), MAX_ICON)]
 
 
 def validate_kinds(kinds):
     """Return {kind: [name, icon]} or raise ValueError."""
     if not isinstance(kinds, dict) or len(kinds) > MAX_KINDS:
-        raise ValueError('Invalid table of marker kinds')
+        raise Problem('error.kinds')
     for kind, value in kinds.items():
         if not number_of(kind) or not isinstance(value, list) or len(value) != 2:
-            raise ValueError(f'Invalid marker kind: {kind}')
+            raise Problem('error.kind', value=kind)
     return {kind: validate_kind(*value) for kind, value in kinds.items()}

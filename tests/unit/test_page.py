@@ -2,12 +2,14 @@
 import copy
 import re
 import unittest
+from unittest import mock
 from urllib.parse import unquote
 
 from atlas.catalog import BIOMES, KIND_GROUPS, OCEAN
 from atlas.datasets import DEFAULT_LABEL_OFFSET
 from atlas.kinds import MAX_ICON, MAX_LABEL
-from atlas.page import _extent, build_page, scene
+from atlas.i18n import DICTIONARIES, names, words
+from atlas.page import _extent, build_page, named_kinds, scene
 from atlas.svg import render
 from atlas.validation import MAX_TEXT
 from atlas.world import Snapshot
@@ -59,11 +61,11 @@ class PageTest(unittest.TestCase):
     def test_config_and_static_parts(self):
         page = build_page(self.SHOWN)
         self.assertEqual(page_config(page), {
-            'live': False,
-            'kindGroups': {title: {kind: list(value) for kind, value in group.items()}
-                           for title, group in KIND_GROUPS.items()},
-            'biomes': {key: biome.name for key, biome in BIOMES.items() if key != OCEAN},
-            'emptyExtent': _extent(render([]).bounds), 'labelOffset': DEFAULT_LABEL_OFFSET,
+            'live': False, 'language': 'en', 'languages': names(), 'texts': words('en'),
+            'kindGroups': {words('en')[f'group.{group}']: {kind: list(named_kinds('en')[kind]) for kind in kinds}
+                           for group, kinds in KIND_GROUPS.items()},
+            'biomes': {key: words('en')[f'biome.{key}'] for key in BIOMES if key != OCEAN},
+            'emptyExtent': _extent(render([], {}, words('en')).bounds), 'labelOffset': DEFAULT_LABEL_OFFSET,
             'limits': {'text': MAX_TEXT, 'kindName': MAX_LABEL, 'kindIcon': MAX_ICON},
             'scene': {**self.SHOWN, 'areas': []},  # a page made to be shared carries no dataset notes
         })
@@ -72,6 +74,30 @@ class PageTest(unittest.TestCase):
         self.assertIn('#map {', page)
         self.assertIn('function paint()', page)
         self.assertNotRegex(page, r'__[A-Z]+__')  # every placeholder of the template was filled
+        self.assertIn('<html lang="en">', page)
+        self.assertIn("<title>Valheim — Traveller&#x27;s Atlas</title>", page)
+
+    def test_the_page_speaks_the_language_it_is_made_in(self):
+        ru = words('ru')
+        page = build_page(scene(snapshot([dataset()]), 'ru'), language='ru')
+        config = page_config(page)
+        self.assertEqual((config['language'], config['languages'], config['texts']), ('ru', names(), ru))
+        self.assertEqual(list(config['kindGroups']), [ru[f'group.{group}'] for group in KIND_GROUPS])
+        self.assertEqual(config['kindGroups'][ru['group.places']]['home'], [ru['kind.home'], '🏠'])
+        self.assertEqual(config['biomes']['meadows'], ru['biome.meadows'])
+        self.assertIn('<html lang="ru">', page)
+        self.assertIn(f'<button id="fit">{ru["tools.fit"]}</button>', page)
+        self.assertIn(f'<span>{ru["biome.meadows"]}</span>', config['scene']['legend'])
+        self.assertNotEqual(ru['tools.fit'], words('en')['tools.fit'])
+
+    def test_every_text_of_the_template_is_filled_in_and_escaped(self):
+        for language in DICTIONARIES:
+            self.assertNotIn('{{', build_page(self.SHOWN, language=language), language)
+        evil = {**DICTIONARIES['ru'], 'tools.fit': '<b>"x"</b> {{tools.home}} __SCRIPT__'}
+        with mock.patch.dict(DICTIONARIES, ru=evil):
+            page = build_page(self.SHOWN, language='ru')
+        self.assertIn('<button id="fit">&lt;b&gt;&quot;x&quot;&lt;/b&gt; {{tools.home}} __SCRIPT__</button>', page)
+        self.assertEqual(page.count('function paint()'), 1)
 
     def test_live_page_carries_the_areas_for_the_editor(self):
         shown = copy.deepcopy(self.SHOWN)

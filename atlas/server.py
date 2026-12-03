@@ -6,10 +6,11 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
+from .i18n import Problem, pick, say
 from .page import build_page, scene
-from .storage import MAX_FILE, parse, told
+from .storage import MAX_FILE, parse
 from .validation import field
-from .world import FIRST_WORLD, Conflict, NotFound, Worlds
+from .world import Conflict, NotFound, Worlds
 
 HOST = '127.0.0.1'
 MAX_BODY = MAX_FILE
@@ -30,8 +31,8 @@ class AtlasServer(ThreadingHTTPServer):
         """The addresses this server may be opened at."""
         return {self.origin, f'http://localhost:{self.server_port}'}
 
-    def etag(self, world, stamp=None):
-        """Changes whenever a page showing the world would have something new to show.
+    def etag(self, world, language, stamp=None):
+        """Changes whenever a page showing the world in the language would have something new to show.
 
         stamp is (revision, undo, redo) of the world as shown; without it, as it is now. A world
         whose files cannot even be looked at is told apart by what is wrong with it.
@@ -40,22 +41,22 @@ class AtlasServer(ThreadingHTTPServer):
             try:
                 stamp = world.stamp()
             except (ValueError, OSError) as e:
-                stamp = [told(e) if isinstance(e, OSError) else str(e)]
-        told_apart = json.dumps([world.name, self.worlds.names(), *stamp])
+                stamp = [say(e)]
+        told_apart = json.dumps([world.name, language, self.worlds.names(), *stamp])
         return hashlib.sha256(told_apart.encode('utf-8')).hexdigest()[:16]
 
-    def shown(self, world, snapshot):
+    def shown(self, world, snapshot, language):
         """What a page shows of the world as the snapshot has it."""
         return {'world': world.name, 'worlds': self.worlds.names(),
-                'etag': self.etag(world, snapshot[3:]), **scene(snapshot)}
+                'etag': self.etag(world, language, snapshot[3:]), **scene(snapshot, language)}
 
-    def scene(self, world):
+    def scene(self, world, language):
         """What a page shows of the world; if its files cannot be read, the reason instead of the map."""
         try:
-            return self.shown(world, world.read())
+            return self.shown(world, world.read(), language)
         except (ValueError, OSError) as e:
-            return {'world': world.name, 'worlds': self.worlds.names(), 'etag': self.etag(world),
-                    'error': told(e) if isinstance(e, OSError) else str(e)}
+            return {'world': world.name, 'worlds': self.worlds.names(), 'etag': self.etag(world, language),
+                    'error': say(e, language)}
 
 
 class AtlasHandler(BaseHTTPRequestHandler):
@@ -66,24 +67,29 @@ class AtlasHandler(BaseHTTPRequestHandler):
         self._answer(self._post)
 
     def _answer(self, handle):
-        """Every request gets an answer, and what went wrong decides which."""
+        """Every request gets an answer, in the language the atlas speaks, and what went wrong decides which."""
+        self.language = 'en'
         try:
+            self.language = pick(self.server.worlds.settings().get('language'), self.headers.get('Accept-Language'))
             handle()
         except Conflict as e:
-            self._send_json(409, {'error': str(e)})
+            self._fail(409, e)
         except NotFound as e:
-            self._send_json(404, {'error': str(e)})
+            self._fail(404, e)
         except ValueError as e:
-            self._send_json(400, {'error': str(e)})
+            self._fail(400, e)
         except OSError as e:
-            self._send_json(500, {'error': told(e)})
+            self._fail(500, e)
         except Exception as e:  # a fault of the atlas itself: the page is told so, not left waiting
-            self._send_json(500, {'error': f'Internal error: {type(e).__name__}: {e}'})
+            self._fail(500, Problem('error.internal', reason=f'{type(e).__name__}: {e}'))
             raise
+
+    def _fail(self, code, error):
+        self._send_json(code, {'error': say(error, self.language)})
 
     def _get(self):
         if not self._addressed_here():
-            return self._send_json(403, {'error': 'This address is not the atlas'})
+            return self._fail(403, Problem('error.not_here'))
         url = urlsplit(self.path)
         asked = parse_qs(url.query).get('world', [None])[0]
         worlds = self.server.worlds
@@ -92,29 +98,30 @@ class AtlasHandler(BaseHTTPRequestHandler):
                 world = worlds.get(asked) if asked else None
             except ValueError:
                 world = None  # a link to a world that is gone opens the one shown last
-            world = world or worlds.get(worlds.default() or worlds.create(FIRST_WORLD))
-            page = build_page(self.server.scene(world), live=True)
-            worlds.remember(world.name)
+            # With no world yet, there is one to start with, named in the language the atlas speaks.
+            world = world or worlds.get(worlds.default() or worlds.create(say('world.first', self.language)))
+            page = build_page(self.server.scene(world, self.language), live=True, language=self.language)
+            worlds.remember(world=world.name)
             return self._send(200, 'text/html', page)
         if url.path == '/api/scene':
             world = worlds.get(asked)
-            if self.headers.get('If-None-Match') == self.server.etag(world):
+            if self.headers.get('If-None-Match') == self.server.etag(world, self.language):
                 return self._send(304, 'application/json', '')
-            return self._send_json(200, self.server.scene(world))
-        self._send_json(404, {'error': 'No such page'})
+            return self._send_json(200, self.server.scene(world, self.language))
+        self._fail(404, Problem('error.no_page'))
 
     def _post(self):
         doc = self._read_json()  # before the path check too, so the body never stays unread
-        action = {'/api/change': self._change, '/api/worlds': self._worlds}.get(self.path)
+        action = {'/api/change': self._change, '/api/worlds': self._worlds, '/api/settings': self._settings}.get(self.path)
         if not action:
-            return self._send_json(404, {'error': 'No such page'})
+            return self._fail(404, Problem('error.no_page'))
         self._send_json(200, action(doc))
 
     def _change(self, doc):
         """One change of a world; the reply carries what it produced and the scene it left."""
         world = self.server.worlds.get(field(doc, 'world'))
         result, snapshot = world.change(doc.get('base'), doc.get('op'), doc)
-        return {**result, 'scene': self.server.shown(world, snapshot)}
+        return {**result, 'scene': self.server.shown(world, snapshot, self.language)}
 
     def _worlds(self, doc):
         """Create, rename or delete a world; the reply names the world to show next."""
@@ -126,20 +133,25 @@ class AtlasHandler(BaseHTTPRequestHandler):
         if op == 'delete':
             worlds.delete(name)
             return {'world': worlds.default()}  # one is always left
-        raise ValueError(f'Unknown change: {op!r}')
+        raise Problem('error.unknown_change', op=repr(op))
+
+    def _settings(self, doc):
+        """Choose the language the atlas speaks, from now on and on every page."""
+        self.server.worlds.remember(language=field(doc, 'language'))
+        return {}
 
     def _read_json(self):
         length = self.headers.get('Content-Length', '')
         if not length.isdigit() or not 0 < int(length) <= MAX_BODY:
-            raise ValueError('Invalid request size')
+            raise Problem('error.size')
         # Read the body before the other checks: rejecting with an unread body resets the
         # connection, and the client sees a network error instead of the response.
         body = self.rfile.read(int(length))
         origin = self.headers.get('Origin')
         if not self._addressed_here() or (origin and origin not in self.server.origins):
-            raise ValueError('Request origin not allowed')
+            raise Problem('error.origin')
         if self.headers.get_content_type() != 'application/json':
-            raise ValueError('JSON required')
+            raise Problem('error.json')
         return parse(body.decode('utf-8'))
 
     def _addressed_here(self):

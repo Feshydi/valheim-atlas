@@ -51,6 +51,7 @@ small { font-size: 11px; color: #586b55; }
 .side .row { display: flex; gap: 5px; }
 .side .row button { flex: 1; padding: 7px 4px; }
 .side .row select { flex: 2; min-width: 0; }
+.side label.row { align-items: center; font-size: 13px; }
 .side select, .side input {
   padding: 6px; border: 1px solid var(--soft-line); border-radius: 6px; background: white; font-size: 13px;
 }

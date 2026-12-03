@@ -4,7 +4,8 @@
 // kindGroups is {group: {kind: [name, icon]}} for the catalog, biomes is {biome: name}, emptyExtent
 // is the frame of a world with no map, labelOffset is where the label of a map marker goes unless
 // the marker says otherwise, limits are the longest texts the server takes: {text, kindName, kindIcon}.
-const { live, kindGroups, biomes, emptyExtent, labelOffset, limits } = window.ATLAS;
+// texts is the dictionary of the language the page speaks, language its code, languages {code: name}.
+const { live, kindGroups, biomes, emptyExtent, labelOffset, limits, texts, language, languages } = window.ATLAS;
 
 // The scene is everything the server tells about the world, and the only source of it:
 //   world, worlds   the name of this world and of every world there is
@@ -28,7 +29,6 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const EXPORT_KEY = 'valheim-atlas-changes-v3:';
 const POLL_MS = 2000;
 const ATTEMPTS = 3; // times a change is made again after the world turned out to have changed
-const UNREADABLE = 'this world cannot be read until its files are fixed';
 const VERTEX_RADIUS = 10; // px around a draft point that grab it
 const SAMPLE_STEP = 40;   // map units between the points taken along a hand-written outline
 const MAX_PEAKS = 40;
@@ -38,6 +38,11 @@ const HOME_ZOOM = 2.7;
 const DRAG_THRESHOLD = 5; // px of movement before a press becomes a drag
 
 const $ = (selector) => document.querySelector(selector);
+
+// A text of the dictionary, with {name} filled in from params.
+function t(key, params = {}) {
+  return texts[key].replace(/\{(\w+)\}/g, (_, name) => params[name]);
+}
 
 const map = $('#map');
 const waterRects = [$('#waterBase'), $('#water')];
@@ -125,7 +130,7 @@ function paint() {
     ['x', 'y', 'width', 'height'].forEach((attr, i) => rect.setAttribute(attr, box[i]));
   }
   const zoomPercent = Math.round(view.scale / fitScale() * 100);
-  $('#status').textContent = `${zoomPercent}% · ${view.visible ? 'markers: ' + personal.length : 'markers hidden'}`;
+  $('#status').textContent = t(view.visible ? 'status.markers' : 'status.hidden', { zoom: zoomPercent, count: personal.length });
   scaleMarkers();
 }
 
@@ -188,7 +193,7 @@ function buildMarker(m) {
     body.append(svgElement('path', { ...passive, d: 'M-10 -10 L10 10 M10 -10 L-10 10', stroke: '#a03939', 'stroke-width': 2.8 }));
   }
   const group = svgElement('g', { class: 'user-marker', 'data-id': m.id, 'data-kind': m.kind });
-  group.append(body, svgElement('title', {}, `${m.label} · ${kindLabel}`));
+  group.append(body, svgElement('title', {}, t('marker.title', { label: m.label, kind: kindLabel })));
   return group;
 }
 
@@ -251,7 +256,7 @@ function filterRow(kind) {
 }
 
 function listKinds() {
-  const groups = Object.entries({ ...kindGroups, 'Your own': customKinds }).filter(([, group]) => Object.keys(group).length);
+  const groups = Object.entries({ ...kindGroups, [t('kinds.own')]: customKinds }).filter(([, group]) => Object.keys(group).length);
   const chosen = kindInput.value;
   kindInput.replaceChildren(...groups.map(([title, group]) => {
     const element = document.createElement('optgroup');
@@ -260,7 +265,7 @@ function listKinds() {
     return element;
   }));
   // A new kind is saved to the world folder, so the standalone page cannot add one.
-  if (live) kindInput.append(new Option('New kind…', ''));
+  if (live) kindInput.append(new Option(t('kinds.new'), ''));
   // The marker being edited may be of a kind the atlas does not know: it keeps that kind.
   if (editor.kind && !kinds[editor.kind]) kindInput.append(new Option(kindOf(editor.kind).reverse().join(' '), editor.kind));
   kindInput.value = chosen; // the list may be redrawn under an open editor
@@ -279,7 +284,7 @@ async function createKind() {
     const [label, icon] = [$('#kindLabel').value, $('#kindIcon').value];
     kindInput.value = (await change('new_kind', () => ({ label, icon }))).kind;
   } catch (e) {
-    $('#dialogError').textContent = 'Not saved: ' + e.message;
+    $('#dialogError').textContent = t('save.not_saved', { reason: e.message });
     return false;
   }
   showNewKind();
@@ -292,7 +297,7 @@ function setPlacing(value) {
   placing = value;
   map.classList.toggle('placing', value);
   addButton.setAttribute('aria-pressed', String(value));
-  addButton.textContent = value ? 'Pick a spot…' : '+ Marker';
+  addButton.textContent = t(value ? 'tools.pick' : 'tools.add');
 }
 
 // position is in world coordinates; without it the marker's own is used.
@@ -309,8 +314,9 @@ function openEditor(marker, position, map = null) {
   nameInput.value = marker?.label ?? '';
   doneInput.checked = !!marker?.done;
   $('#markerDoneRow').hidden = !!map;
-  $('#dialogTitle').textContent = (marker ? 'Edit ' : 'New ') + (map ? 'map marker' : 'marker');
-  $('#dialogPosition').textContent = 'Atlas coordinates: ' + editor.position.map((v) => v.toFixed(1)).join(', ');
+  $('#dialogTitle').textContent = t(`dialog.${marker ? 'edit' : 'new'}_${map ? 'map_marker' : 'marker'}`);
+  const [x, y] = editor.position.map((v) => v.toFixed(1));
+  $('#dialogPosition').textContent = t('dialog.position', { x, y });
   $('#deleteMarker').hidden = !marker;
   dialog.showModal();
   nameInput.focus();
@@ -324,7 +330,7 @@ async function submitEditor(e) {
   e.preventDefault();
   const label = nameInput.value.trim();
   if (!label) {
-    nameInput.setCustomValidity('Enter a label');
+    nameInput.setCustomValidity(t('dialog.enter_label'));
     nameInput.reportValidity();
     return;
   }
@@ -352,7 +358,7 @@ async function submitEditor(e) {
 }
 
 function deleteEdited() {
-  if (!editor.id || !confirm('Delete this marker?')) return;
+  if (!editor.id || !confirm(t('marker.delete_confirm'))) return;
   dialog.close();
   if (editor.map) return saveMapMarker(editor.map, null);
   changeMarker({ op: 'delete_marker', id: editor.id });
@@ -375,7 +381,7 @@ async function postJson(url, payload) {
     body: JSON.stringify(payload),
   });
   const body = await response.json().catch(() => null); // an answer that is not ours has no JSON
-  if (!response.ok) throw Object.assign(Error(body?.error ?? 'HTTP ' + response.status), { status: response.status });
+  if (!response.ok) throw Object.assign(Error(body?.error ?? t('error.http', { status: response.status })), { status: response.status });
   return body;
 }
 
@@ -396,7 +402,7 @@ function change(op, make = () => ({})) {
   sync.changing++;
   return queued(async () => {
     for (let attempt = 1; ; attempt++) {
-      if (scene.error) throw Error(UNREADABLE);
+      if (scene.error) throw Error(t('error.unreadable'));
       try {
         const reply = await postJson('/api/change', { world: scene.world, base: scene.revision, op, ...make() });
         applyScene(reply.scene);
@@ -411,7 +417,7 @@ function change(op, make = () => ({})) {
 
 // What a builder of a change looked for and did not find as it was: the world has changed since.
 function found(value) {
-  if (!value) throw Error('that is no longer on the map as it was');
+  if (!value) throw Error(t('error.gone'));
   return value;
 }
 
@@ -441,16 +447,16 @@ function storePending() {
   try {
     localStorage.setItem(EXPORT_KEY + scene.world, JSON.stringify(sync.pending));
     sync.failed = false;
-    report('Markers saved in the browser (HTML)');
+    report(t('save.browser'));
   } catch (e) {
     sync.failed = true;
-    report('Not saved: ' + e.message, true);
+    report(t('save.not_saved', { reason: e.message }), true);
   }
 }
 
 // Sends one pending change of a personal marker; it stays pending until the server has taken it.
 async function sendMarker(entry) {
-  report('Saving…');
+  report(t('save.saving'));
   try {
     await change(entry.op, () => (entry.op === 'marker' ? { marker: entry.marker } : { id: entry.id }));
   } catch (e) {
@@ -458,16 +464,16 @@ async function sendMarker(entry) {
     const final = e.status === 400 || e.status === 404;
     if (!final) {
       sync.failed = true;
-      return report('Not saved: ' + e.message, true, true);
+      return report(t('save.not_saved', { reason: e.message }), true, true);
     }
     sync.pending = sync.pending.filter((other) => other !== entry);
     showMarkers();
-    return report('Not saved: ' + e.message, true);
+    return report(t('save.not_saved', { reason: e.message }), true);
   }
   sync.pending = sync.pending.filter((other) => other !== entry);
   if (!sync.pending.length) {
     sync.failed = false;
-    report('Markers saved');
+    report(t('save.saved'));
   }
 }
 
@@ -514,7 +520,7 @@ function applyScene(next) {
   $('#land').innerHTML = next.land ?? '';
   $('#markers').innerHTML = next.pins ?? '';
   $('#mapLegend').innerHTML = next.legend ?? '';
-  $('#worldTitle').textContent = `${next.world ?? 'Field atlas'} · islands: ${next.count ?? 0}`;
+  $('#worldTitle').textContent = t('world.line', { world: next.world, count: next.count ?? 0 });
   $('#problem').hidden = !next.error;
   $('#problemText').textContent = next.error ?? '';
   $('#home').disabled = !home;
@@ -527,7 +533,7 @@ function applyScene(next) {
   // shape on its way to the server is the one change it must not be measured against.
   if (draw.draft && !draw.draft.saving && !next.error && !draftHolds()) {
     setTool(draw.tool);
-    drawError('What you were editing was changed elsewhere, so the edit was put away.');
+    drawError(t('draw.put_away'));
   }
   personal = withPending(next.markers ?? []);
   drawMarkers();
@@ -562,7 +568,7 @@ function poll() {
   queued(refresh).then(() => false, () => true).then((offline) => {
     if (offline === sync.offline) return;
     sync.offline = offline;
-    report(offline ? 'The atlas is not answering: changes cannot be saved now' : 'The atlas answers again', offline);
+    report(t(offline ? 'save.offline' : 'save.online'), offline);
   });
 }
 
@@ -573,6 +579,19 @@ function listWorlds() {
   $('#world').replaceChildren(...names.map((name) => new Option(name)));
   $('#world').value = scene.world;
   $('#worldDelete').disabled = names.length < 2;
+}
+
+// The language is the atlas's, not the page's: it is noted next to the worlds, and the page is
+// made again in it, since much of what it shows is drawn by the server.
+async function chooseLanguage(code) {
+  try {
+    await queued(() => postJson('/api/settings', { language: code }));
+    location.reload();
+  } catch (e) {
+    $('#language').value = language;
+    $('#worldHint').classList.add('error');
+    $('#worldHint').textContent = e.message;
+  }
 }
 
 function openWorld(name) {
@@ -590,17 +609,17 @@ async function changeWorlds(op, name, to) {
 }
 
 function newWorld() {
-  const name = prompt('Name of the new world')?.trim();
+  const name = prompt(t('world.new_prompt'))?.trim();
   if (name) changeWorlds('create', name);
 }
 
 function renameWorld() {
-  const name = prompt('World name', scene.world)?.trim();
+  const name = prompt(t('world.name_prompt'), scene.world)?.trim();
   if (name && name !== scene.world) changeWorlds('rename', scene.world, name);
 }
 
 function deleteWorld() {
-  const sure = `Delete the world "${scene.world}"?\nIts folder is moved to ".deleted" next to the worlds, not destroyed.`;
+  const sure = t('world.delete_confirm', { world: scene.world });
   if (confirm(sure)) changeWorlds('delete', scene.world);
 }
 
@@ -618,13 +637,13 @@ function smoothPath(points) {
 
 function drawHint() {
   const { tool, draft } = draw;
-  if (!tool) return 'Pick a tool. Ctrl+Z / Ctrl+Y undo and redo saved changes.';
-  if (tool === 'erase') return 'Click an island or a region to delete it.';
-  if (tool === 'marker') return 'Click an island to place a map marker. Click a marker to change it. Drag its icon to move it, or its label to move the label alone.';
-  if (tool === 'edit' && !draft) return 'Click an island or a region to edit it.';
-  if (tool === 'edit') return 'Drag points, click to add one, right-click a point to remove it. Enter saves.';
-  if (tool === 'region' && !draft.points.length) return 'Click inside an island to start a region.';
-  return 'Click to add points; click the first point or press Enter to finish. Right-click removes a point.';
+  if (!tool) return t('hint.none');
+  if (tool === 'erase') return t('hint.erase');
+  if (tool === 'marker') return t('hint.marker');
+  if (tool === 'edit' && !draft) return t('hint.edit_pick');
+  if (tool === 'edit') return t('hint.edit');
+  if (tool === 'region' && !draft.points.length) return t('hint.region_start');
+  return t('hint.points');
 }
 
 // keepError leaves an error message in the hint: the cursor moving over the map is no reason to drop it.
@@ -743,7 +762,7 @@ function editShape({ areaId, islandId, region, path }) {
 }
 
 function eraseShape({ areaId, islandId, region }) {
-  if (!confirm(region === undefined ? 'Delete this island with everything on it?' : 'Delete this region?')) return;
+  if (!confirm(t(region === undefined ? 'island.delete_confirm' : 'region.delete_confirm'))) return;
   const picked = islandById(areaById(areaId).islands, islandId);
   const was = shapeOf(region === undefined ? picked : picked.regions[region]);
   commitArea(() => {
@@ -846,7 +865,7 @@ function listAreas() {
 }
 
 async function newArea() {
-  const name = prompt('Area name')?.trim();
+  const name = prompt(t('area.prompt'))?.trim();
   if (!name) return;
   const reply = await commit('new_area', () => ({ name }));
   if (!reply) return;
@@ -857,21 +876,21 @@ async function newArea() {
 function renameArea() {
   const id = draw.area;
   const current = areaById(id).name ?? id;
-  const name = prompt('Area name', current)?.trim();
+  const name = prompt(t('area.prompt'), current)?.trim();
   if (name && name !== current) commitArea(() => ({ ...found(areaById(id)), name }));
 }
 
 function deleteArea() {
   const id = draw.area;
-  if (confirm(`Delete the area "${areaById(id).name ?? id}" with everything in it?`)) commit('delete_area', () => ({ id }));
+  if (confirm(t('area.delete_confirm', { area: areaById(id).name ?? id }))) commit('delete_area', () => ({ id }));
 }
 
 async function finishDraft() {
   const { draft } = draw;
   if (!(draft?.points.length > 2) || draft.saving) return;
   const areaId = draft.area ?? draw.area;
-  if (scene.error) return drawError('Not saved: ' + UNREADABLE);
-  if (!areaId) return drawError('Create an area first: press "New" above.');
+  if (scene.error) return drawError(t('save.not_saved', { reason: t('error.unreadable') }));
+  if (!areaId) return drawError(t('draw.no_area'));
   const [biome, name] = [$('#drawBiome').value, $('#drawName').value.trim()];
   draft.saving = true; // a second Enter while this one is on its way would save the shape twice
   const saved = await commitArea(() => {
@@ -933,7 +952,7 @@ async function commit(op, make) {
   try {
     return await change(op, make);
   } catch (e) {
-    drawError('Not saved: ' + e.message);
+    drawError(t('save.not_saved', { reason: e.message }));
     return null;
   }
 }
@@ -1188,6 +1207,7 @@ $('#deleteMarker').onclick = deleteEdited;
 
 $('#draw').hidden = $('#worlds').hidden = !live;
 $('#world').onchange = (e) => openWorld(e.target.value);
+$('#language').onchange = (e) => chooseLanguage(e.target.value);
 $('#worldNew').onclick = newWorld;
 $('#worldRename').onclick = renameWorld;
 $('#worldDelete').onclick = deleteWorld;
@@ -1220,6 +1240,8 @@ function isChange(entry) {
 // On a narrow screen an open legend would cover the map.
 if (window.innerWidth <= 650) $('#legend').open = false;
 for (const [biome, name] of Object.entries(biomes)) $('#drawBiome').append(new Option(name, biome));
+for (const [code, name] of Object.entries(languages)) $('#language').append(new Option(name, code));
+$('#language').value = language;
 $('#drawName').maxLength = nameInput.maxLength = limits.text;
 $('#kindLabel').maxLength = limits.kindName;
 $('#kindIcon').maxLength = limits.kindIcon;
@@ -1234,6 +1256,6 @@ if (live) {
   setInterval(poll, POLL_MS);
   window.addEventListener('focus', poll);
 } else {
-  report('Standalone HTML: markers are saved in the browser only.');
+  report(t('save.standalone'));
 }
 new ResizeObserver(paint).observe(map);

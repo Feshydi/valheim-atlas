@@ -20,7 +20,7 @@ from atlas.page import WEB, build_page, scene
 from atlas.server import AtlasServer
 from atlas.storage import LOCK_FILE, write_bytes
 from atlas.world import KINDS_FILE, MARKER_FILE, Worlds
-from tests.helpers import TempDirCase, dataset
+from tests.helpers import TempDirCase, dataset, tree
 
 BROWSER = next(filter(None, map(shutil.which, (
     'chrome', 'google-chrome', 'chromium', 'chromium-browser', 'msedge',
@@ -33,7 +33,7 @@ SCENARIO = Path(__file__).with_name('browser_scenario.js')
 JS_FUNCTION = re.compile(r'^((?:async )?function (\w+)\(.*\) \{)$', re.M)
 STANDALONE_ONLY = {'isChange', 'storePending'}  # app.js functions that only the exported page calls
 # How many checks each run makes: a check added or removed must be counted here on purpose.
-SERVED_CHECKS, BROKEN_CHECKS, EXPORTED_CHECKS = 255, 11, 102
+SERVED_CHECKS, BROKEN_CHECKS, EXPORTED_CHECKS, RUSSIAN_CHECKS = 257, 11, 102, 11
 WORLD = 'Midgard'
 SAVED_MARKER = {'id': 'm_a', 'kind': 'portal', 'label': 'Portal A', 'position': [150, 100], 'done': True, 'note': 'kept'}
 # The markers file of an exported page, and the changes of markers its browser kept: of those only
@@ -95,11 +95,12 @@ class BrowserTest(TempDirCase):
         for file, content in files.items():
             self.put(f'{name}/{file}', content)
 
-    def run_scenario(self, url, checks):
+    def run_scenario(self, url, checks, language='en-US'):
+        """language: what the browser asks for, whatever the language of the machine."""
         profile = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, profile, ignore_errors=True)
         command = [BROWSER, '--headless=new', '--disable-gpu', '--no-first-run', '--window-size=1200,800',
-                   '--virtual-time-budget=40000', f'--user-data-dir={profile}', '--dump-dom', url]
+                   '--virtual-time-budget=40000', f'--user-data-dir={profile}', f'--accept-lang={language}', '--dump-dom', url]
         try:
             done = subprocess.run(command, capture_output=True, timeout=60)
             out, err = done.stdout, done.stderr
@@ -119,7 +120,7 @@ class BrowserTest(TempDirCase):
         self.assertEqual(len(names), checks, 'checks run: change the count in test_browser.py on purpose')
         return result
 
-    def serve_scenario(self, path, checks):
+    def serve_scenario(self, path, checks, language='en-US'):
         def page_with_scenario(*args, **kwargs):
             return with_scenario(build_page(*args, **kwargs))
 
@@ -128,7 +129,7 @@ class BrowserTest(TempDirCase):
                 AtlasServer(0, self.tmp) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
-                return self.run_scenario(server.origin + path, checks)
+                return self.run_scenario(server.origin + path, checks, language)
             finally:
                 server.shutdown()
 
@@ -192,3 +193,11 @@ class BrowserTest(TempDirCase):
         self.world('Other', {'01.json': VALID})
         self.serve_scenario('/?world=Broken', BROKEN_CHECKS)
         self.assertEqual(Worlds(self.tmp).names(), ['Broken', 'Other'])
+
+    def test_served_page_speaks_the_language_asked_for_until_one_is_chosen(self):
+        self.world(WORLD, {'01.json': browser_dataset(with_home=True), MARKER_FILE: markers_doc(SAVED_MARKER)})
+        before = tree(self.tmp / WORLD)
+        result = self.serve_scenario('/', RUSSIAN_CHECKS, 'ru-RU,ru')
+        self.assertIn('chooseLanguage', result['hits'])
+        self.assertEqual(Worlds(self.tmp).settings(), {'language': 'en'})
+        self.assertEqual((Worlds(self.tmp).names(), tree(self.tmp / WORLD)), ([WORLD], before))

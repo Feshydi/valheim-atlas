@@ -13,6 +13,7 @@ import time
 from typing import NamedTuple
 
 from .datasets import validate_dataset
+from .i18n import Problem, known
 from .kinds import PREFIX, number_of, validate_kind, validate_kinds
 from .markers import validate_markers
 from .storage import MAX_FILE, encode, locked, read_json, write_bytes, write_json
@@ -24,19 +25,24 @@ KINDS_FILE = 'kinds.json'
 SETTINGS_FILE = '.settings.json'
 TRASH = '.deleted'
 HISTORY_LIMIT = 30
-FIRST_WORLD = 'My world'
 _AREA = re.compile(r'area_([0-9]+)', re.I)
 _NAME = re.compile(r"\w[\w .()'-]{0,58}")  # one folder name: no separators, no drive, no leading dot
 # Names Windows keeps for itself, whatever follows the first dot.
 _DEVICES = {'con', 'prn', 'aux', 'nul', *(port + digit for port in ('com', 'lpt') for digit in '0123456789¹²³')}
 
 
-class Conflict(ValueError):
+class Conflict(Problem):
     """The world is no longer the one the change was made against."""
 
+    def __init__(self):
+        super().__init__('error.conflict')
 
-class NotFound(ValueError):
+
+class NotFound(Problem):
     """There is no such world."""
+
+    def __init__(self, name):
+        super().__init__('error.no_world', name=name)
 
 
 class Snapshot(NamedTuple):
@@ -106,7 +112,7 @@ class World:
         if not path.exists():
             return {'schema_version': SCHEMA_VERSION, key: empty}
         if not path.is_file():
-            raise ValueError('A folder, where the file should be')
+            raise Problem('error.folder')
         doc = read_json(path)
         schema(doc)
         field(doc, key)
@@ -122,7 +128,7 @@ class World:
                 dataset = validate_dataset(read_json(path))
                 claim_id(ids, dataset['id'], 'dataset')
             except ValueError as e:
-                raise ValueError(f'{path.name}: {e}') from None
+                raise Problem('error.in_file', file=path.name, reason=e) from None
             datasets.append((path, dataset))
         fixed = []
         for name, key, empty, validate in ((MARKER_FILE, 'markers', [], validate_markers),
@@ -130,7 +136,7 @@ class World:
             try:
                 fixed.append(validate(self._fixed_doc(name, key, empty)[key]))
             except ValueError as e:
-                raise ValueError(f'{self._fixed(name).name}: {e}') from None
+                raise Problem('error.in_file', file=self._fixed(name).name, reason=e) from None
         return (datasets, *fixed)
 
     def _store(self, name, key, value):
@@ -161,13 +167,13 @@ class World:
         touches the world meanwhile: not another thread, not another process.
         """
         if not isinstance(payload, dict):
-            raise ValueError('Invalid change')
+            raise Problem('error.change')
         with self._lock, locked(self.folder):
             if base != self._sync():
-                raise Conflict('The world was changed elsewhere, so this change was not saved')
+                raise Conflict()
             handler = self._CHANGES.get(op) if isinstance(op, str) else None
             if not handler:
-                raise ValueError(f'Unknown change: {op!r}')
+                raise Problem('error.unknown_change', op=repr(op))
             try:
                 result = handler(self, self._load(), payload) or {}
             finally:
@@ -191,7 +197,7 @@ class World:
 
     def _step(self, source, target, what):
         if not source:
-            raise ValueError(f'Nothing to {what}')
+            raise Problem(f'error.nothing_to_{what}')
         name, data = source[-1]
         path = self.folder / name
         current = path.read_bytes() if path.exists() else None
@@ -204,7 +210,7 @@ class World:
         for path, dataset in datasets:
             if dataset['id'] == dataset_id:
                 return path
-        raise ValueError(f'No such area: {dataset_id!r}')
+        raise Problem('error.no_area', id=repr(dataset_id))
 
     def _save_area(self, loaded, payload):
         area = validate_dataset(field(payload, 'area'))
@@ -271,8 +277,7 @@ def is_world_name(value):
 
 def world_name(value):
     if not is_world_name(value):
-        raise ValueError("A world name is up to 59 letters, digits, spaces and . ( ) - ' "
-                         'and starts with a letter or a digit')
+        raise Problem('error.world_name')
     return value
 
 
@@ -299,13 +304,13 @@ class Worlds:
         with self._lock:
             found = self._find(name)
             if not found:
-                raise NotFound(f'No such world: {name}')
+                raise NotFound(name)
             return self._open.setdefault(found, World(self.root / found))
 
     def create(self, name):
         with self._lock:
             if self._find(name):
-                raise ValueError(f'There already is a world called {name}')
+                raise Problem('error.world_exists', name=name)
             (self.root / name).mkdir(parents=True)
             return name
 
@@ -313,7 +318,7 @@ class Worlds:
         """The world to rename or delete, out of the registry: (the name on disk, its World)."""
         found = self._find(name)
         if not found:
-            raise NotFound(f'No such world: {name}')
+            raise NotFound(name)
         return found, self._open.pop(found, None) or World(self.root / found)
 
     def rename(self, name, new):
@@ -321,7 +326,7 @@ class Worlds:
         with self._lock:
             other = self._find(new)
             if other and other != self._find(name):
-                raise ValueError(f'There already is a world called {new}')
+                raise Problem('error.world_exists', name=new)
             found, world = self._take(name)
             try:
                 with world._lock:  # nothing is being written to it while it moves
@@ -340,7 +345,7 @@ class Worlds:
             found, world = self._take(name)
             if len(self.names()) < 2:
                 self._open[found] = world
-                raise ValueError('The last world cannot be deleted')
+                raise Problem('error.last_world')
             trash = self.root / TRASH
             trash.mkdir(exist_ok=True)
             stamp = f'{found} {time.strftime("%Y-%m-%d %H%M%S")}'
@@ -354,19 +359,31 @@ class Worlds:
                 self._open[found] = world
                 raise
 
+    def settings(self):
+        """What the atlas notes for itself next to the worlds: {'world': shown last, 'language': chosen}.
+
+        A note that cannot be read is not worth failing over: it is as if there were none.
+        """
+        file = self.root / SETTINGS_FILE
+        try:
+            found = read_json(file) if file.is_file() else {}
+        except ValueError:
+            found = {}
+        return found if isinstance(found, dict) else {}
+
+    def remember(self, **notes):
+        """Note the world shown last (world=) or the language chosen (language=)."""
+        if 'language' in notes and not known(notes['language']):
+            raise Problem('error.language', value=repr(notes['language']))
+        settings = self.settings()
+        # The world that would be shown anyway needs no note: a new folder of worlds stays as it was.
+        if any({**settings, 'world': self.default()}.get(key) != value for key, value in notes.items()):
+            write_json(self.root / SETTINGS_FILE, {**settings, **notes})
+
     def default(self):
         """The world to show when none is asked for: the last one shown, else the first, else None."""
         names = self.names()
         if not names:
             return None
-        settings = self.root / SETTINGS_FILE
-        try:
-            last = read_json(settings) if settings.is_file() else None
-        except ValueError:  # the note of the last world shown is not worth failing over
-            last = None
-        last = last.get('world') if isinstance(last, dict) else None
+        last = self.settings().get('world')
         return last if last in names else names[0]
-
-    def remember(self, name):
-        if self.default() != name:
-            write_json(self.root / SETTINGS_FILE, {'world': name})

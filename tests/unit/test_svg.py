@@ -2,9 +2,15 @@
 import re
 import unittest
 
-from atlas.catalog import BIOMES, KINDS, LAND_BIOMES
+from atlas.catalog import BIOMES, LAND_BIOMES
+from atlas.i18n import words
+from atlas.page import named_kinds
 from atlas.svg import patterns, render
 from tests.helpers import dataset
+
+
+def draw(datasets, added=None, language='en'):
+    return render(datasets, {**named_kinds(language), **(added or {})}, words(language))
 
 
 class SvgTest(unittest.TestCase):
@@ -16,7 +22,7 @@ class SvgTest(unittest.TestCase):
         self.assertEqual((svg.count('<pattern'), svg.count('</pattern>')), (len(BIOMES), len(BIOMES)))
 
     def test_scene_geometry(self):
-        scene = render([dataset()])
+        scene = draw([dataset()])
         self.assertEqual(scene.bounds, [10, 20, 100, 50])
         self.assertEqual(scene.home, [11, 22])
         self.assertEqual(scene.island_count, 1)
@@ -25,11 +31,11 @@ class SvgTest(unittest.TestCase):
 
     def test_empty_areas_do_not_stretch_the_map(self):
         empty = dataset(id='far', origin=[9000, 9000], islands=[])
-        self.assertEqual(render([dataset(), empty]).bounds, [10, 20, 100, 50])
-        self.assertEqual(render([empty]).bounds, [0, 0, 1000, 700])
+        self.assertEqual(draw([dataset(), empty]).bounds, [10, 20, 100, 50])
+        self.assertEqual(draw([empty]).bounds, [0, 0, 1000, 700])
 
     def test_empty_world_has_a_sheet_and_the_ocean(self):
-        scene = render([])
+        scene = draw([])
         self.assertEqual((scene.land, scene.markers, scene.home, scene.island_count), ('', '', None, 0))
         self.assertEqual(scene.bounds, [0, 0, 1000, 700])
         self.assertEqual(scene.legend.count('legend-row'), 1)
@@ -37,7 +43,7 @@ class SvgTest(unittest.TestCase):
     def test_bounds_cover_all_datasets_and_first_home_wins(self):
         far = dataset(id='far', origin=[-500, 300], bounds=[10, 10, 50, 500])
         far['islands'][0]['markers'][0]['position'] = [7, 7]
-        scene = render([far, dataset()])
+        scene = draw([far, dataset()])
         self.assertEqual(scene.bounds, [-490, 20, 600, 790])
         self.assertEqual(scene.home, [-493, 307])
         self.assertEqual(scene.island_count, 2)
@@ -46,13 +52,13 @@ class SvgTest(unittest.TestCase):
 
     def test_no_home(self):
         data = dataset(islands=[{'id': 'i', 'biome': 'plains', 'outline': 'M0 0Z'}])
-        scene = render([data])
+        scene = draw([data])
         self.assertIsNone(scene.home)
         self.assertEqual(scene.markers, '<g data-dataset="d" transform="translate(10 20)"></g>')
         self.assertIn('<title>i</title>', scene.land)  # without a name the id is shown
 
     def test_island_layers(self):
-        land = render([dataset()]).land
+        land = draw([dataset()]).land
         self.assertIn('<g data-island="i"><title>Island &lt;1&gt;</title>', land)
         self.assertEqual([land.count(f'<g data-region="{i}">') for i in range(3)], [1, 1, 0])
         self.assertIn(f'<path d="M0 0 L10 0 L10 10Z" fill="{BIOMES["meadows"].fill}"/>', land)
@@ -62,15 +68,15 @@ class SvgTest(unittest.TestCase):
         self.assertIn('fill="url(#pat-swamp)"', land)
 
     def test_drawn_peaks_replace_mountain_texture(self):
-        land = render([dataset()]).land
+        land = draw([dataset()]).land
         self.assertNotIn('url(#pat-mountains)', land)
         self.assertIn(f'<path d="M-2 6 L1 2 L4 6Z" fill="{BIOMES["mountains"].ink}"/>', land)
         data = dataset()
         del data['islands'][0]['regions'][0]['peaks']
-        self.assertIn('url(#pat-mountains)', render([data]).land)
+        self.assertIn('url(#pat-mountains)', draw([data]).land)
 
     def test_markers(self):
-        markers = render([dataset()]).markers
+        markers = draw([dataset()]).markers
         # A marker with its own icon and the default label offset [0, 30].
         self.assertIn('<g class="marker" data-kind="home" data-marker="h"><title>Hut</title><path d="M1 2 L1 32"', markers)
         self.assertIn('fill="#c77950"', markers)
@@ -86,7 +92,7 @@ class SvgTest(unittest.TestCase):
     def test_unknown_and_added_kinds(self):
         data = dataset()
         data['islands'][0]['markers'] = [{'id': k, 'kind': k, 'label': k, 'position': [0, 0]} for k in ('zzz', 'custom_1')]
-        scene = render([data], {**KINDS, 'custom_1': ['<Amber>', '<']})
+        scene = draw([data], {'custom_1': ['<Amber>', '<']})
         self.assertIn('<circle r="8"', scene.markers)  # a plain pin for a kind nobody knows
         self.assertIn('text-anchor="middle">&lt;</text>', scene.markers)
         self.assertEqual(re.findall(r'<span>(.*?)</span>', scene.legend)[-2:], ['&lt;Amber&gt;', 'Other location'])
@@ -95,20 +101,30 @@ class SvgTest(unittest.TestCase):
         data = dataset()
         kinds = ['dock', 'spawn', 'home', 'copper', 'danger']
         data['islands'][0]['markers'] = [{'id': k, 'kind': k, 'label': k, 'position': [0, 0]} for k in kinds]
-        legend = render([data]).legend
+        legend = draw([data]).legend
         self.assertEqual(re.findall(r'<span>(.*?)</span>', legend)[-5:], ['Base', 'Sacrificial Stones', 'Dock', 'Danger', 'Copper'])
         self.assertEqual(legend.count('<svg class="icon"'), 5)
         data['islands'][0]['markers'] = []
-        self.assertNotIn('class="icon"', render([data]).legend)
+        self.assertNotIn('class="icon"', draw([data]).legend)
 
     def test_legend_lists_only_used_biomes_in_catalog_order(self):
         def names(scene):
             return re.findall(r'<span>(.*?)</span>', scene.legend.split('<svg class="icon"')[0])
 
-        self.assertEqual(names(render([dataset()])), ['Meadows', 'Mountains', 'Swamp', 'Ocean'])
+        self.assertEqual(names(draw([dataset()])), ['Meadows', 'Mountains', 'Swamp', 'Ocean'])
         everything = dataset()
         everything['islands'][0]['regions'] = [{'biome': b, 'path': 'M0 0Z'} for b in LAND_BIOMES]
-        scene = render([everything])
-        self.assertEqual(names(scene), [b.name for b in BIOMES.values()])
+        scene = draw([everything])
+        self.assertEqual(names(scene), [words('en')[f'biome.{key}'] for key in BIOMES])
         for key, biome in BIOMES.items():
             self.assertIn(f'fill="{biome.fill}"/><rect width="58" height="46" fill="url(#pat-{key})"/>', scene.legend)
+
+    def test_legend_speaks_the_language_it_is_given(self):
+        data = dataset()
+        data['islands'][0]['markers'][0]['kind'] = 'zzz'
+        ru, en = words('ru'), words('en')
+        for key in ('biome.meadows', 'biome.ocean', 'kind.resource', 'legend.other'):
+            self.assertNotEqual(ru[key], en[key], key)
+        legend = re.findall(r'<span>(.*?)</span>', draw([data], language='ru').legend)
+        self.assertEqual([legend[0], legend[3]], [ru['biome.meadows'], ru['biome.ocean']])
+        self.assertEqual(legend[-2:], [ru['kind.resource'], ru['legend.other']])

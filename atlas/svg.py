@@ -2,7 +2,7 @@
 import html
 from typing import NamedTuple
 
-from .catalog import BIOMES, KINDS, OCEAN
+from .catalog import BIOMES, OCEAN
 from .datasets import DEFAULT_LABEL_OFFSET
 
 PAPER = '#edf0dc'
@@ -124,7 +124,7 @@ def _legend_row(picture, name):
     return f'<div class="legend-row">{picture}<span>{esc(name)}</span></div>'
 
 
-def _legend(biomes, used, kinds):
+def _legend(biomes, used, kinds, words):
     """Biomes on the map, each as a tile of its map pattern, then the marker icons on it.
 
     Kinds the atlas does not know share one row.
@@ -132,11 +132,11 @@ def _legend(biomes, used, kinds):
     rows = [
         _legend_row('<svg width="29" height="23" viewBox="0 0 58 46" aria-hidden="true">'
                     f'<rect width="58" height="46" fill="{biome.fill}"/>'
-                    f'<rect width="58" height="46" fill="url(#pat-{key})"/></svg>', biome.name)
+                    f'<rect width="58" height="46" fill="url(#pat-{key})"/></svg>', words[f'biome.{key}'])
         for key, biome in BIOMES.items() if key in biomes]
     icons = [(_icon(kind, kinds), name) for kind, (name, _) in kinds.items() if kind in used]
     if used - kinds.keys():
-        icons.append((_DEFAULT_ICON, 'Other location'))
+        icons.append((_DEFAULT_ICON, words['legend.other']))
     rows += [_legend_row(f'<svg class="icon" width="29" height="23" viewBox="-24 -19 48 38" aria-hidden="true">{icon}</svg>', name)
              for icon, name in icons]
     return ''.join(rows)
@@ -185,12 +185,12 @@ def _layer(dataset, body):
     return f'<g data-dataset="{esc(dataset["id"])}" transform="translate({ox} {oy})">{body}</g>'
 
 
-def render(datasets, kinds=KINDS):
-    """kinds is {kind: (name, icon)}: the catalog plus the kinds added to this world."""
+def render(datasets, kinds, words):
+    """kinds is {kind: (name, icon)}: the catalog plus the kinds added to this world; words, the dictionary to speak."""
     land = ''.join(
         _layer(d, ''.join(_island(island, f'clip-{di}-{ii}') for ii, island in enumerate(d['islands'])))
         for di, d in enumerate(datasets))
     markers = ''.join(_layer(d, ''.join(_marker(m, kinds) for m in _markers_of(d))) for d in datasets)
     used = {m['kind'] for d in datasets for m in _markers_of(d)}
-    return Scene(land, markers, _bounds(datasets), _home(datasets), _legend(_used_biomes(datasets), used, kinds),
+    return Scene(land, markers, _bounds(datasets), _home(datasets), _legend(_used_biomes(datasets), used, kinds, words),
                  sum(len(d['islands']) for d in datasets))

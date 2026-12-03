@@ -5,6 +5,8 @@ import os
 import tempfile
 from pathlib import Path
 
+from .i18n import Problem
+
 LOCK_FILE = '.lock'
 MAX_FILE = 8_000_000  # bytes: no document of a world is larger, on disk or on its way there
 
@@ -24,19 +26,16 @@ def parse(text):
         doc = json.loads(text)
         encode(doc)
     except RecursionError:
-        raise ValueError('Nested too deep') from None
+        raise Problem('error.nested') from None
     return doc
 
 
 def read_json(file):
     if file.stat().st_size > MAX_FILE:
-        raise ValueError(f'Larger than {MAX_FILE} bytes')
+        raise Problem('error.too_large', limit=MAX_FILE)
     return parse(file.read_bytes().decode('utf-8-sig'))
 
 
-def told(error):
-    """An OSError in words fit for the page: what went wrong and with which file, not where it lives."""
-    return f'{error.strerror or error}' + (f': {Path(error.filename).name}' if error.filename else '')
 
 
 def write_bytes(file, data):

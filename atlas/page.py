@@ -6,8 +6,9 @@ from urllib.parse import quote
 
 from .catalog import BIOMES, KIND_GROUPS, KINDS, LAND_BIOMES
 from .datasets import DEFAULT_LABEL_OFFSET
+from .i18n import SOURCE, names, words
 from .kinds import MAX_ICON, MAX_LABEL
-from .svg import patterns, render
+from .svg import esc, patterns, render
 from .validation import MAX_TEXT
 
 WEB = Path(__file__).parent / 'web'
@@ -29,9 +30,15 @@ def _extent(bounds):
     return [x - MARGIN_X, y - MARGIN_Y, w + 2 * MARGIN_X, h + 2 * MARGIN_Y]
 
 
-def scene(snapshot):
+def named_kinds(language):
+    """{kind: (name, icon)} of the catalog, named in the language."""
+    said = words(language)
+    return {kind: (said[f'kind.{kind}'], icon) for kind, icon in KINDS.items()}
+
+
+def scene(snapshot, language=SOURCE):
     """Everything a page shows of a world: the drawing, ready to insert, and the data behind it."""
-    drawn = render(snapshot.datasets, {**KINDS, **snapshot.kinds})
+    drawn = render(snapshot.datasets, {**named_kinds(language), **snapshot.kinds}, words(language))
     return {
         'revision': snapshot.revision, 'undo': snapshot.undo, 'redo': snapshot.redo,
         'extent': _extent(drawn.bounds), 'home': drawn.home,
@@ -40,26 +47,31 @@ def scene(snapshot):
     }
 
 
-def build_page(shown, live=False):
-    """live=True: a server hosts the page and saves what is changed on it.
+def build_page(shown, live=False, language=SOURCE):
+    """live=True: a server hosts the page and saves what is changed on it; language is the one it speaks.
 
     Otherwise the page stands alone: personal markers are kept by the browser, and the
     datasets themselves, which only the editor needs, are left out.
     """
+    said = words(language)
+    named = named_kinds(language)
     parts = {
+        'LANG': language,
         'ICON': quote(_asset('icon.svg')),
         'STYLE': _asset('style.css'),
         'SCRIPT': _asset('app.js'),
         'PATTERNS': patterns(),
         'CONFIG': _script_json({
-            'live': live, 'kindGroups': KIND_GROUPS,
-            'biomes': {key: biome.name for key, biome in BIOMES.items() if key in LAND_BIOMES},
+            'live': live, 'language': language, 'languages': names(), 'texts': said,
+            'kindGroups': {said[f'group.{group}']: {kind: named[kind] for kind in kinds} for group, kinds in KIND_GROUPS.items()},
+            'biomes': {key: said[f'biome.{key}'] for key in BIOMES if key in LAND_BIOMES},
             # Rules kept here and followed there: the frame of a world with no map, where the label
             # of a map marker goes by default, and how long the texts typed into the page may be.
-            'emptyExtent': _extent(render([]).bounds), 'labelOffset': DEFAULT_LABEL_OFFSET,
+            'emptyExtent': _extent(render([], {}, said).bounds), 'labelOffset': DEFAULT_LABEL_OFFSET,
             'limits': {'text': MAX_TEXT, 'kindName': MAX_LABEL, 'kindIcon': MAX_ICON},
             'scene': shown if live else {**shown, 'areas': []},
         }),
     }
-    # Single pass: inserted content is never rescanned.
-    return re.sub(r'__([A-Z]+)__', lambda m: parts[m[1]], _asset('template.html'))
+    # Single pass: inserted content is never rescanned. {{key}} is a text of the dictionary.
+    return re.sub(r'__([A-Z]+)__|\{\{([a-z0-9_.]+)\}\}',
+                  lambda m: parts[m[1]] if m[1] else esc(said[m[2]]), _asset('template.html'))

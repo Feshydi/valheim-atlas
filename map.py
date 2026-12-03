@@ -5,6 +5,7 @@ import os
 import sys
 from pathlib import Path
 
+from atlas.i18n import DICTIONARIES, pick
 from atlas.page import WEB, build_page, scene
 from atlas.server import serve
 from atlas.world import Worlds
@@ -41,6 +42,8 @@ def parse_args():
                         help='A window of its own; closing it stops the atlas')
     job = parser.add_mutually_exclusive_group()
     job.add_argument('--export', type=Path, help='Write a standalone HTML file of one world and exit')
+    parser.add_argument('--language', choices=sorted(DICTIONARIES),
+                        help='The language of the exported page; by default the one chosen in the atlas, else English')
     job.add_argument('--check', action='store_true', help='Validate every world, or the one named, and exit')
     return parser.parse_args()
 
@@ -66,7 +69,9 @@ def main():
             raise ValueError(f'not a world name, so not a world: {", ".join(strays)}')
         if args.export:
             world = worlds.get(args.world or worlds.default())
-            args.export.write_text(build_page({'world': world.name, **scene(world.read())}), encoding='utf-8')
+            language = args.language or pick(worlds.settings().get('language'))
+            shown = {'world': world.name, **scene(world.read(), language)}
+            args.export.write_text(build_page(shown, language=language), encoding='utf-8')
             return print(args.export.resolve())
         for name in [args.world] if args.world else worlds.names():
             try:
