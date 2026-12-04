@@ -6,8 +6,8 @@
 // label of a marker goes unless the marker says otherwise, limits are the longest texts the server
 // takes: {text, kindName, kindIcon}.
 // texts is the dictionary of the language the page speaks, language its code, languages {code: name};
-// theme is the id of the theme shown, themes {id: name}.
-const { live, kindGroups, biomes, emptyExtent, labelOffset, limits, texts, language, languages, theme, themes } = window.ATLAS;
+// theme is the id of the theme shown, themes {id: name}; scale that of the interface, scales those to choose from.
+const { live, kindGroups, biomes, emptyExtent, labelOffset, limits, texts, language, languages, theme, themes, scale, scales } = window.ATLAS;
 
 // The scene is everything the server tells about the world, and the only source of it:
 //   world, worlds   the name of this world and of every world there is
@@ -34,6 +34,8 @@ const MAX_PEAKS = 40;
 const ZOOM_STEP = 1.4;
 const PAN_STEP = 85;
 const HOME_ZOOM = 2.7;
+const MARKER_SHRINK_BELOW = 0.5; // the zoom below which markers shrink with the map
+const MARKER_SIZE = 0.75; // markers on screen at 100 %, against their size on file: labels as big as the rest of the text
 const DRAG_THRESHOLD = 5; // px of movement before a press becomes a drag
 
 const $ = (selector) => document.querySelector(selector);
@@ -115,7 +117,13 @@ function paint() {
     ['x', 'y', 'width', 'height'].forEach((attr, i) => rect.setAttribute(attr, box[i]));
   }
   const zoomPercent = Math.round(view.scale / fitScale() * 100);
-  const count = $('#markers').querySelectorAll('.marker').length;
+  const drawn = $('#markers').querySelectorAll('.marker');
+  // A marker being dragged stays where the drag has it.
+  for (const element of drawn) {
+    if (element === gesture?.mapMarker && gesture.shift) shiftMapMarker(element, gesture.shift, gesture.labelOnly);
+    else shiftMapMarker(element);
+  }
+  const count = drawn.length;
   $('#status').textContent = t(view.visible ? 'status.markers' : 'status.hidden', { zoom: zoomPercent, count });
 }
 
@@ -445,17 +453,50 @@ async function chooseLanguage(code) {
   }
 }
 
-// Every theme is in the page already, so the colours change at once; then the choice is noted.
-async function chooseTheme(id) {
-  const shown = document.documentElement.dataset.theme;
-  document.documentElement.dataset.theme = id;
+// The look of the page: its theme (every one is in the page already) and the scale of its interface.
+// Both change at once; then the choice is noted.
+const look = { theme, scale };
+const showLook = {
+  theme: (id) => { document.documentElement.dataset.theme = id; },
+  scale: (value) => {
+    document.documentElement.style.setProperty('--ui', value);
+    showScale(value);
+    paint();
+  },
+};
+
+// The scale as the settings show it, with − and + where there is a step to take.
+function showScale(value) {
+  $('#scale').textContent = `${Math.round(value * 100)} %`;
+  const [down, up, focused] = [$('#scaleDown'), $('#scaleUp'), document.activeElement];
+  down.disabled = value === scales[0];
+  up.disabled = value === scales[scales.length - 1];
+  // A button that just became disabled would drop the keyboard focus: it goes to the other one.
+  if (focused === down && down.disabled) up.focus();
+  if (focused === up && up.disabled) down.focus();
+}
+
+// What the server last took: a choice it refuses goes back to that, unless another came after it.
+const savedLook = { ...look };
+
+async function chooseLook(name, value) {
+  showLook[name](look[name] = value);
   try {
-    await queued(() => postJson('/api/settings', { theme: id }));
+    await queued(() => postJson('/api/settings', { [name]: value }));
+    savedLook[name] = value;
   } catch (e) {
-    document.documentElement.dataset.theme = $('#theme').value = shown;
+    if (look[name] !== value) return;
+    if (name === 'theme') $('#theme').value = savedLook[name];
+    showLook[name](look[name] = savedLook[name]);
     $('#settingsHint').classList.add('error');
     $('#settingsHint').textContent = e.message;
   }
+}
+
+// One step smaller (-1) or larger (+1) of the scales offered.
+function stepScale(by) {
+  const next = scales[scales.indexOf(look.scale) + by];
+  if (next) chooseLook('scale', next);
 }
 
 function openWorld(name) {
@@ -987,14 +1028,22 @@ function mapMarkerParts(element) {
   return { leader, label: [box, text], x, y, labelX, labelY };
 }
 
-// Shows a drag before it is saved: the whole marker moves, or only its label with the leader
-// line following. Without a shift the drawing goes back to what is on file.
+// How much a marker is drawn bigger than on file. Markers keep their size on screen at any zoom,
+// times the scale of the interface; only with the map far out do they shrink along with it.
+function markerScale() {
+  return look.scale * MARKER_SIZE / Math.max(view.scale, MARKER_SHRINK_BELOW);
+}
+
+// Draws a marker at its size on screen, around its point. With a drag not saved yet, the whole
+// marker moves, or only its label with the leader line following; without one, it is as on file.
 function shiftMapMarker(element, [dx, dy] = [0, 0], labelOnly = false) {
   const { leader, label, x, y, labelX, labelY } = mapMarkerParts(element);
-  const move = dx || dy ? `translate(${dx} ${dy})` : '';
-  element.setAttribute('transform', labelOnly ? '' : move);
-  for (const part of label) part.setAttribute('transform', labelOnly ? move : '');
-  leader.setAttribute('d', labelOnly ? `M${x} ${y} L${labelX + dx} ${labelY + dy}` : leader.dataset.d);
+  const k = markerScale();
+  const around = `translate(${x} ${y}) scale(${k}) translate(${-x} ${-y})`;
+  element.setAttribute('transform', (labelOnly || !(dx || dy) ? '' : `translate(${dx} ${dy}) `) + around);
+  const [lx, ly] = labelOnly ? [dx / k, dy / k] : [0, 0]; // the label is inside the scaled marker
+  for (const part of label) part.setAttribute('transform', lx || ly ? `translate(${lx} ${ly})` : '');
+  leader.setAttribute('d', lx || ly ? `M${x} ${y} L${labelX + lx} ${labelY + ly}` : leader.dataset.d);
 }
 
 // A drop after a drag by [dx, dy]: the label moves alone, or the marker goes to the island under
@@ -1010,7 +1059,7 @@ function moveMapMarker(element, [dx, dy], labelOnly) {
     return report(t('marker.on_island'));
   }
   const saving = labelOnly
-    ? saveMarker(place, { label_offset: [round2(labelX - x + dx), round2(labelY - y + dy)] })
+    ? saveMarker(place, { label_offset: [round2(labelX - x + dx / markerScale()), round2(labelY - y + dy / markerScale())] })
     : saveMarker(place, {}, to, island);
   // A save that failed leaves the marker where it is on file.
   saving.then((saved) => saved || shiftMapMarker(element));
@@ -1095,7 +1144,9 @@ if (!live) $('#help').textContent = t('help.view');
 map.classList.toggle('live', live);
 $('#world').onchange = (e) => openWorld(e.target.value);
 $('#language').onchange = (e) => chooseLanguage(e.target.value);
-$('#theme').onchange = (e) => chooseTheme(e.target.value);
+$('#theme').onchange = (e) => chooseLook('theme', e.target.value);
+$('#scaleDown').onclick = () => stepScale(-1);
+$('#scaleUp').onclick = () => stepScale(1);
 $('#worldNew').onclick = newWorld;
 $('#worldRename').onclick = renameWorld;
 $('#worldDelete').onclick = deleteWorld;
@@ -1124,6 +1175,7 @@ for (const [code, name] of Object.entries(languages)) $('#language').append(new 
 $('#language').value = language;
 for (const [id, name] of Object.entries(themes)) $('#theme').append(new Option(name, id));
 $('#theme').value = theme;
+showScale(scale);
 $('#drawName').maxLength = nameInput.maxLength = limits.text;
 $('#kindLabel').maxLength = limits.kindName;
 $('#kindIcon').maxLength = limits.kindIcon;

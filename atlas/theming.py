@@ -1,4 +1,4 @@
-"""Themes: the colours of the atlas, of the page and of the map alike.
+"""Themes: the colours of the atlas, of the page and of the map alike; and the scale of the interface.
 
 A theme is atlas/themes/<id>.json: {"name": {language: name}, "scheme": "light" or "dark",
 "colors": {variable: colour}}. Each colour becomes the CSS variable --<variable>; scheme tells the
@@ -24,6 +24,19 @@ def known(theme):
 
 def pick(saved):
     return saved if known(saved) else DEFAULT
+
+
+# The scales the interface can be shown at: text, panels, buttons and markers alike.
+# Fine steps around 100 %, where the small corrections are, as in a browser; coarser further out.
+SCALES = (0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75)
+
+
+def known_scale(scale):
+    return isinstance(scale, (int, float)) and not isinstance(scale, bool) and scale in SCALES
+
+
+def pick_scale(saved):
+    return saved if known_scale(saved) else 1
 
 
 def names(language):

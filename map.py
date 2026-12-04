@@ -72,8 +72,10 @@ def main():
             world = worlds.get(args.world or worlds.default())
             language = args.language or pick(worlds.settings().get('language'))
             shown = {'world': world.name, **scene(world.read(), language)}
-            theme = theming.pick(worlds.settings().get('theme'))
-            args.export.write_text(build_page(shown, language=language, theme=theme), encoding='utf-8')
+            settings = worlds.settings()
+            page = build_page(shown, language=language, theme=theming.pick(settings.get('theme')),
+                              scale=theming.pick_scale(settings.get('scale')))
+            args.export.write_text(page, encoding='utf-8')
             return print(args.export.resolve())
         for name in [args.world] if args.world else worlds.names():
             try:

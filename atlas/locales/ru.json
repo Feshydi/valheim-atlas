@@ -33,6 +33,9 @@
   "tools.settings": "Настройки",
   "settings.language": "Язык",
   "settings.theme": "Тема",
+  "settings.scale": "Масштаб интерфейса",
+  "settings.smaller": "Меньше",
+  "settings.larger": "Больше",
 
   "filters.title": "Показывать метки",
   "filters.all": "Все метки",
@@ -107,6 +110,7 @@
   "error.unknown_change": "Неизвестное изменение: {op}",
   "error.language": "Неизвестный язык: {value}",
   "error.theme": "Неизвестная тема: {value}",
+  "error.scale": "Неизвестный масштаб интерфейса: {value}",
   "error.in_file": "{file}: {reason}",
   "error.folder": "На месте файла — папка",
   "error.too_large": "Больше {limit} байт",

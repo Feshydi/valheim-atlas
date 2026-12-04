@@ -70,6 +70,7 @@ class PageTest(unittest.TestCase):
         self.assertEqual(page_config(page), {
             'live': False, 'language': 'en', 'languages': names(), 'texts': words('en'),
             'theme': 'light', 'themes': {'light': 'Light', 'dark': 'Dark', 'parchment': 'Old parchment'},
+            'scale': 1, 'scales': [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75],
             'kindGroups': {words('en')[f'group.{group}']: {kind: list(named_kinds('en')[kind]) for kind in kinds}
                            for group, kinds in KIND_GROUPS.items()},
             'biomes': {key: words('en')[f'biome.{key}'] for key in BIOMES if key != OCEAN},
@@ -82,7 +83,7 @@ class PageTest(unittest.TestCase):
         self.assertIn('#map {', page)
         self.assertIn('function paint()', page)
         self.assertNotRegex(page, r'__[A-Z]+__')  # every placeholder of the template was filled
-        self.assertIn('<html lang="en" data-theme="light">', page)
+        self.assertIn('<html lang="en" data-theme="light" style="--ui: 1">', page)
         self.assertIn("<title>Valheim — Traveller&#x27;s Atlas</title>", page)
 
     def test_the_page_speaks_the_language_it_is_made_in(self):
@@ -93,7 +94,7 @@ class PageTest(unittest.TestCase):
         self.assertEqual(list(config['kindGroups']), [ru[f'group.{group}'] for group in KIND_GROUPS])
         self.assertEqual(config['kindGroups'][ru['group.places']]['home'], [ru['kind.home'], '🏠'])
         self.assertEqual(config['biomes']['meadows'], ru['biome.meadows'])
-        self.assertIn('<html lang="ru" data-theme="light">', page)
+        self.assertIn('<html lang="ru" data-theme="light" style="--ui: 1">', page)
         self.assertIn(f'<button id="draw" aria-expanded="false">{ru["tools.draw"]}</button>', page)
         self.assertIn(f'id="fit" title="{ru["tools.fit"]}" aria-label="{ru["tools.fit"]}"', page)  # an icon, named for whoever cannot see it
         self.assertIn(f'<span>{ru["biome.meadows"]}</span>', config['scene']['legend'])

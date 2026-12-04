@@ -37,6 +37,8 @@
   }));
   const mouse = (type, target, x = 0, y = 0) =>
     fire(target, new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, cancelable: true }));
+  // A marker is always drawn scaled around its point; a drag not saved yet moves it on top of that.
+  const dragged = (marker) => (marker.getAttribute('transform') ?? '').split('translate(').length > 3;
   const key = (name, target = window) =>
     fire(target, new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
   const wheel = (deltaY, x, y) =>
@@ -339,7 +341,7 @@
     pointer('pointermove', map, x + 40, y + 30);
     pointer('pointerup', map, x + 40, y + 30);
     check('dragging a marker pans the map and leaves the marker where it is', near(view.cx, cx - 40 / view.scale)
-      && !portal.getAttribute('transform') && !dialog.open);
+      && !dragged(portal) && !dialog.open);
     check('the standalone page has no datasets, no editing, and keeps nothing in the browser', areas.length === 0
       && $('#draw').hidden && $('#drawPanel').hidden && localStorage.length === 0 && !leaving()
       && $('#help').textContent === texts['help.view']);
@@ -846,24 +848,24 @@
     pointer('pointermove', map, 620, 620, touch);
     pointer('pointerup', map, 620, 620, touch);
     release(spot);
-    check('a second finger cancels the marker drag', !$(MAP_MARKER).getAttribute('transform') && !dialog.open && !sync.changing);
+    check('a second finger cancels the marker drag', !dragged($(MAP_MARKER)) && !dialog.open && !sync.changing);
     networkDown();
     dragMapMarker(spot, [270, 170]);
-    check('a dragged marker follows the pointer', $(MAP_MARKER).getAttribute('transform').startsWith('translate(')
+    check('a dragged marker follows the pointer', dragged($(MAP_MARKER))
       && !$(MAP_MARKER + ' > rect').getAttribute('transform'));
     await settled();
     check('a failed move puts the marker back and says why where saving is told', saveFailed('Not saved: network down')
-      && !$(MAP_MARKER).getAttribute('transform') && at(marker().position, spot) && !refused());
+      && !dragged($(MAP_MARKER)) && at(marker().position, spot) && !refused());
     window.fetch = realFetch;
     dragMapMarker(spot, [270, 170]);
     await settled();
     check('a dragged marker is saved at its new place', $('#saveState').hidden && drawn()[0].markers.length === 1
       && at(marker().position, [270, 170]) && marker().label === 'Stones 2' && !('label_offset' in marker())
-      && !$(MAP_MARKER).getAttribute('transform'));
+      && !dragged($(MAP_MARKER)));
     const saved = scene.undo;
     dragMapMarker([270, 170], [10, 400]);
     check('a marker dropped on the sea goes back where it was, and the page says why', toldOnIsland()
-      && !$(MAP_MARKER).getAttribute('transform') && !sync.changing && scene.undo === saved && at(marker().position, [270, 170]));
+      && !dragged($(MAP_MARKER)) && !sync.changing && scene.undo === saved && at(marker().position, [270, 170]));
 
     const leader = () => $(MAP_MARKER + ' > path');
     const onFile = leader().getAttribute('d');
@@ -874,10 +876,13 @@
     };
     networkDown();
     dragLabel();
+    // The marker is drawn k times its size on file, around its point, so is its label offset; the drag
+    // moves the label (50, -20) on the map whatever k is.
+    const k = markerScale();
     const [x, y, labelX, labelY] = leader().getAttribute('d').match(/-?[\d.]+/g).map(Number);
-    check('a dragged label moves alone and the leader line follows', !$(MAP_MARKER).getAttribute('transform')
+    check('a dragged label moves alone and the leader line follows', !dragged($(MAP_MARKER))
       && $(MAP_MARKER + ' > rect').getAttribute('transform') === $(MAP_MARKER + ' > text').getAttribute('transform')
-      && at([x, y], [270, 170]) && at([labelX, labelY], [320, 180]));
+      && at([x, y], [270, 170]) && at([x + (labelX - x) * k, y + (labelY - y) * k], [320, 150 + 30 * k]));
     await settled();
     check('a failed label move puts the label back', saveFailed('Not saved: network down') && leader().getAttribute('d') === onFile
       && !$(MAP_MARKER + ' > rect').getAttribute('transform'));
@@ -885,7 +890,7 @@
     dragLabel();
     await settled();
     check('a dragged label is saved as an offset, the marker stays', at(marker().position, [270, 170])
-      && at(marker().label_offset, [50, 10]) && leader().getAttribute('d').endsWith('L320 180'));
+      && at(marker().label_offset, [50 / k, 30 - 20 / k]));
 
     // Onto the hand-written island of the area that has an origin: the marker is put in its coordinates.
     const hand = () => areaById('d').islands[0].markers;
@@ -894,7 +899,7 @@
     await settled();
     const moved = hand().find((m) => m.id === id);
     check('a marker dropped on an island of another area moves there, in that area\'s coordinates, in one step',
-      drawn()[0].markers.length === 0 && hand().length === 5 && at(moved.position, [7, 3]) && at(moved.label_offset, [50, 10])
+      drawn()[0].markers.length === 0 && hand().length === 5 && at(moved.position, [7, 3]) && at(moved.label_offset, [50 / k, 30 - 20 / k])
       && moved.label === 'Stones 2' && pin(id).closest('[data-dataset]').dataset.dataset === 'd' && scene.undo === before + 1);
     ctrl('KeyZ');
     await settled();
@@ -908,7 +913,7 @@
     await submit('Altar', 'boss', true);
     check('an edited marker keeps its id and place, and can be completed', drawn()[0].markers.length === 1
       && marker().kind === 'boss' && marker().id === id && marker().label === 'Altar' && marker().done === true
-      && at(marker().position, [270, 170]) && at(marker().label_offset, [50, 10]) && $(MAP_MARKER).dataset.kind === 'boss'
+      && at(marker().position, [270, 170]) && at(marker().label_offset, [50 / k, 30 - 20 / k]) && $(MAP_MARKER).dataset.kind === 'boss'
       && $(MAP_MARKER).classList.contains('done') && $(MAP_MARKER + ' text').getAttribute('text-decoration') === 'line-through');
     $('#hideDone').click();
     check('"Hide completed" hides it', !shown($(MAP_MARKER)));
@@ -1232,6 +1237,40 @@
       settingsHint() === "Unknown theme: 'zz'" && $('#theme').value === 'dark' && document.documentElement.dataset.theme === 'dark');
     await chooseThemeBySelect('light');
     check('the light theme comes back', sea() === lightSea);
+
+    // The scale of the interface: panels, text and markers grow together; markers keep their size on
+    // screen at any zoom.
+    const pinSize = () => $(MAP_MARKER).getBoundingClientRect().width;
+    const panelWidth = () => $('#settingsPanel').getBoundingClientRect().width;
+    const [smallPin, smallPanel] = [pinSize(), panelWidth()];
+    const shownScale = () => $('#scale').textContent;
+    check('the scale is shown, 100 % to start with', shownScale() === '100 %' && !$('#scaleDown').disabled && !$('#scaleUp').disabled);
+    for (const step of [1, 1, 1]) $('#scaleUp').click();
+    check('each press of + is one step up: 110, 125, 150 %', shownScale() === '150 %' && look.scale === 1.5);
+    await settled();
+    check('a larger scale grows the panels and the markers at once', near(panelWidth(), smallPanel * 1.5, 2)
+      && near(pinSize(), smallPin * 1.5, 2) && look.scale === 1.5);
+    const zoomed = pinSize();
+    zoom(2);
+    check('zooming the map leaves markers their size on screen', near(pinSize(), zoomed, 1));
+    zoom(1 / 2);
+    for (const step of [1, 1, 1, 1, 1]) $('#scaleDown').click();
+    await settled();
+    check('− goes down to 75 % and no further', shownScale() === '75 %' && $('#scaleDown').disabled && look.scale === 0.75);
+    $('#scaleDown').disabled = false;
+    $('#scaleDown').focus();
+    showScale(0.75);
+    check('the keyboard focus goes to + when − can go no further', document.activeElement === $('#scaleUp'));
+    networkDown();
+    $('#scaleUp').click();
+    $('#scaleUp').click();
+    await settled();
+    window.fetch = realFetch;
+    check('quick steps the atlas cannot save all go back to what it has', shownScale() === '75 %' && look.scale === 0.75
+      && settingsHint() !== '');
+    for (const step of [1, 1]) $('#scaleUp').click();
+    await settled();
+    check('back at 100 % all is as it was', near(pinSize(), smallPin, 1) && near(panelWidth(), smallPanel, 1));
     $('#settings').click();
     check('the settings close again, and what they said goes with them', $('#settingsPanel').hidden && settingsHint() === ''
       && $('#settings').getAttribute('aria-expanded') === 'false');

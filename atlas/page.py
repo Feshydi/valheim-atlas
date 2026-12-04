@@ -48,9 +48,10 @@ def scene(snapshot, language=SOURCE):
     }
 
 
-def build_page(shown, live=False, language=SOURCE, theme=theming.DEFAULT):
+def build_page(shown, live=False, language=SOURCE, theme=theming.DEFAULT, scale=1):
     """live=True: a server hosts the page and saves what is changed on it; language is the one it
-    speaks, theme the colours it starts in (every theme is in the page, to switch to at once).
+    speaks, theme the colours it starts in (every theme is in the page, to switch to at once),
+    scale that of its interface.
 
     Otherwise the page stands alone and only shows the map: the datasets themselves, which only
     editing needs, are left out.
@@ -60,6 +61,7 @@ def build_page(shown, live=False, language=SOURCE, theme=theming.DEFAULT):
     parts = {
         'LANG': language,
         'THEME': theme,
+        'SCALE': str(scale),
         'THEMES': theming.css(),
         'ICON': quote(_asset('icon.svg')),
         'STYLE': _asset('style.css'),
@@ -67,7 +69,7 @@ def build_page(shown, live=False, language=SOURCE, theme=theming.DEFAULT):
         'PATTERNS': patterns(),
         'CONFIG': _script_json({
             'live': live, 'language': language, 'languages': names(), 'texts': said,
-            'theme': theme, 'themes': theming.names(language),
+            'theme': theme, 'themes': theming.names(language), 'scale': scale, 'scales': theming.SCALES,
             'kindGroups': {said[f'group.{group}']: {kind: named[kind] for kind in kinds} for group, kinds in KIND_GROUPS.items()},
             'biomes': {key: said[f'biome.{key}'] for key in BIOMES if key in LAND_BIOMES},
             # Rules kept here and followed there: the frame of a world with no map, where the label

@@ -514,7 +514,7 @@ class LanguageTest(ServerCase):
         for accept, language in ((RU, 'ru'), ('ru', 'ru'), ('de, ru;q=0.5', 'ru'), ('de, fr', 'en'), ('en-GB, ru', 'en'), ('', 'en'), (None, 'en')):
             text, config = self.page(**({} if accept is None else {'Accept_Language': accept}))
             said = words(language)
-            self.assertIn(f'<html lang="{language}" data-theme="light">', text, accept)
+            self.assertIn(f'<html lang="{language}" data-theme="light" style="--ui: 1">', text, accept)
             self.assertIn(f'<button id="draw" aria-expanded="false">{said["tools.draw"]}</button>', text, accept)
             self.assertIn(f'<span>{said["biome.meadows"]}</span>', config['scene']['legend'], accept)
             self.assertEqual((config['language'], config['texts']), (language, said), accept)
@@ -562,7 +562,7 @@ class LanguageTest(ServerCase):
         for headers in ({}, {'Accept_Language': 'en'}, {'Accept_Language': RU}):
             text, config = self.page(**headers)
             self.assertEqual((config['language'], config['scene']['world']), ('ru', 'South'), headers)
-            self.assertIn('<html lang="ru" data-theme="light">', text)
+            self.assertIn('<html lang="ru" data-theme="light" style="--ui: 1">', text)
         self.assertEqual(self.settings('xx'), (400, {'error': say(Problem('error.language', value="'xx'"), 'ru')}))
         self.assertEqual(self.settings('en', Accept_Language=RU), (200, {}))
         self.assertEqual(self.page(Accept_Language=RU)[1]['language'], 'en')
@@ -582,6 +582,11 @@ class LanguageTest(ServerCase):
         self.assertEqual(tree(self.root), before)
         self.assertEqual(self.post('/api/settings', {'theme': 'light', 'language': 'ru'}), (200, {}))
         self.assertEqual(self.page()[1]['theme'], 'light')
+        self.assertEqual(self.post('/api/settings', {'scale': 1.5}), (200, {}))
+        text, config = self.page()
+        self.assertEqual((config['scale'], config['scales']), (1.5, [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75]))
+        self.assertIn('style="--ui: 1.5"', text)
+        self.assertEqual(self.post('/api/settings', {'scale': 3})[0], 400)
 
     def test_a_language_there_is_no_dictionary_of_is_refused_and_changes_nothing(self):
         self.assertEqual(self.settings('ru')[0], 200)

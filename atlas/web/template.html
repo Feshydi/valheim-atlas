@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="__LANG__" data-theme="__THEME__">
+<html lang="__LANG__" data-theme="__THEME__" style="--ui: __SCALE__">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
@@ -83,6 +83,13 @@ __STYLE__
   <h2>{{tools.settings}}</h2>
   <label class="row">{{settings.language}} <select id="language"></select></label>
   <label class="row">{{settings.theme}} <select id="theme"></select></label>
+  <div class="row">{{settings.scale}}
+    <span class="stepper" role="group" aria-label="{{settings.scale}}">
+      <button class="icon" id="scaleDown" title="{{settings.smaller}}" aria-label="{{settings.smaller}}">−</button>
+      <output id="scale" aria-live="polite"></output>
+      <button class="icon" id="scaleUp" title="{{settings.larger}}" aria-label="{{settings.larger}}">+</button>
+    </span>
+  </div>
   <small id="settingsHint"></small>
 </aside>
 

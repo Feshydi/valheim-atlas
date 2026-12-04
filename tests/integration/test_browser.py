@@ -32,7 +32,7 @@ BROWSER = next(filter(None, map(shutil.which, (
 SCENARIO = Path(__file__).with_name('browser_scenario.js')
 JS_FUNCTION = re.compile(r'^((?:async )?function (\w+)\(.*\) \{)$', re.M)
 # How many checks each run makes: a check added or removed must be counted here on purpose.
-SERVED_CHECKS, BROKEN_CHECKS, EXPORTED_CHECKS, RUSSIAN_CHECKS = 234, 11, 62, 12
+SERVED_CHECKS, BROKEN_CHECKS, EXPORTED_CHECKS, RUSSIAN_CHECKS = 242, 11, 62, 12
 WORLD = 'Midgard'
 VALID = {'schema_version': 1, 'id': 'other', 'origin': [0, 0], 'bounds': [0, 0, 100, 100],
          'islands': [{'id': 'i', 'biome': 'meadows', 'outline': 'M0 0 L100 0 L100 100Z'}]}

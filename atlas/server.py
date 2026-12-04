@@ -101,8 +101,9 @@ class AtlasHandler(BaseHTTPRequestHandler):
                 world = None  # a link to a world that is gone opens the one shown last
             # With no world yet, there is one to start with, named in the language the atlas speaks.
             world = world or worlds.get(worlds.default() or worlds.create(say('world.first', self.language)))
-            theme = theming.pick(worlds.settings().get('theme'))
-            page = build_page(self.server.scene(world, self.language), live=True, language=self.language, theme=theme)
+            settings = worlds.settings()
+            page = build_page(self.server.scene(world, self.language), live=True, language=self.language,
+                              theme=theming.pick(settings.get('theme')), scale=theming.pick_scale(settings.get('scale')))
             worlds.remember(world=world.name)
             return self._send(200, 'text/html', page)
         if url.path == '/api/scene':
@@ -138,8 +139,8 @@ class AtlasHandler(BaseHTTPRequestHandler):
         raise Problem('error.unknown_change', op=repr(op))
 
     def _settings(self, doc):
-        """Choose the language the atlas speaks or its theme, from now on and on every page."""
-        chosen = {key: field(doc, key) for key in ('language', 'theme') if isinstance(doc, dict) and key in doc}
+        """Choose the language the atlas speaks, its theme or the scale of its interface, from now on and on every page."""
+        chosen = {key: field(doc, key) for key in ('language', 'theme', 'scale') if isinstance(doc, dict) and key in doc}
         self.server.worlds.remember(**(chosen or {'language': field(doc, 'language')}))  # nothing chosen is refused
         return {}
 

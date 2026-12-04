@@ -374,11 +374,14 @@ class Worlds:
         return found if isinstance(found, dict) else {}
 
     def remember(self, **notes):
-        """Note the world shown last (world=), the language chosen (language=) or the theme (theme=)."""
+        """Note the world shown last (world=), the language chosen (language=), the theme (theme=)
+        or the scale of the interface (scale=)."""
         if 'language' in notes and not known(notes['language']):
             raise Problem('error.language', value=repr(notes['language']))
         if 'theme' in notes and not theming.known(notes['theme']):
             raise Problem('error.theme', value=repr(notes['theme']))
+        if 'scale' in notes and not theming.known_scale(notes['scale']):
+            raise Problem('error.scale', value=repr(notes['scale']))
         settings = self.settings()
         # The world that would be shown anyway needs no note: a new folder of worlds stays as it was.
         if any({**settings, 'world': self.default()}.get(key) != value for key, value in notes.items()):

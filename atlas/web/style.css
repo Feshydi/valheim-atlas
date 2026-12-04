@@ -1,4 +1,6 @@
-/* Colours are CSS variables, set by the theme (atlas/themes). */
+/* Colours are CSS variables, set by the theme (atlas/themes); --ui is the scale of the interface. */
+/* Under zoom, sizes taken from the window grow along with the rest: they are divided back by --ui. */
+.panel, #compass, #help, #status, #saveState, #markerDialog { zoom: var(--ui); }
 * { box-sizing: border-box; }
 html, body {
   height: 100%; margin: 0; overflow: hidden;
@@ -23,19 +25,19 @@ small { font-size: 11px; color: var(--muted); }
   position: fixed; z-index: 2; padding: 12px 14px;
   background: color-mix(in srgb, var(--paper) 96%, transparent); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 3px 14px color-mix(in srgb, var(--shadow) 13%, transparent);
 }
-#legend { top: 14px; left: 14px; max-height: calc(100% - 150px); overflow: auto; min-width: 152px; }
+#legend { top: 14px; left: 14px; max-height: calc(100vh / var(--ui) - 150px); overflow: auto; min-width: 152px; }
 #legend summary { cursor: pointer; }
 #legend[open] summary { margin-bottom: 4px; }
 #legend small { display: block; }
 .legend-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; white-space: nowrap; }
 .legend-row svg { border: 1px solid color-mix(in srgb, var(--line) 53%, transparent); border-radius: 4px; flex: none; }
 .legend-row svg.icon { border-color: transparent; }
-#tools { bottom: 14px; right: 14px; display: flex; gap: 12px; flex-wrap: wrap; max-width: calc(100% - 28px); padding: 7px; }
+#tools { bottom: 14px; right: 14px; display: flex; gap: 12px; flex-wrap: wrap; max-width: calc(100vw / var(--ui) - 28px); padding: 7px; }
 #tools .group { display: flex; gap: 5px; }
 #tools .group:not(:has(button:not([hidden]))) { display: none; }
 #tools .group + .group { padding-left: 12px; border-left: 1px solid var(--soft-line); }
 #mapControls { top: 130px; right: 17px; display: flex; flex-direction: column; gap: 5px; padding: 6px; }
-#filterPanel, .side { bottom: 76px; right: 14px; max-height: 70vh; overflow: auto; min-width: 215px; }
+#filterPanel, .side { bottom: 76px; right: 14px; max-height: calc(70vh / var(--ui)); overflow: auto; min-width: 215px; }
 #filterPanel label { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 4px 0; }
 #filterPanel label.all { font-weight: 600; border-bottom: 1px solid var(--soft-line); padding-bottom: 7px; margin-bottom: 3px; }
 /* With every marker hidden, the choice of which ones waits until they are shown again. */
@@ -47,12 +49,15 @@ small { font-size: 11px; color: var(--muted); }
 .side .row button { flex: 1; padding: 7px 4px; }
 .side .row button.icon { flex: none; width: 35px; height: auto; }
 .side .row select { flex: 2; min-width: 0; }
-.side label.row { align-items: center; font-size: 13px; }
+.side label.row, .side div.row { align-items: center; font-size: 13px; }
+.stepper { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.side .stepper button.icon { width: 31px; height: 31px; font-size: 18px; }
+#scale { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; }
 .side select, .side input {
   padding: 6px; border: 1px solid var(--soft-line); border-radius: 6px; background: var(--field); color: var(--ink); font-size: 13px;
 }
 .side small.error { color: var(--danger); }
-#problem { top: 50%; left: 50%; transform: translate(-50%, -50%); max-width: min(560px, calc(100% - 28px)); }
+#problem { top: 50%; left: 50%; transform: translate(-50%, -50%); max-width: min(560px, calc(100vw / var(--ui) - 28px)); }
 #problem pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--danger); margin: 0 0 8px; }
 
 /* Buttons */
@@ -73,14 +78,14 @@ button.icon { display: grid; place-items: center; width: 35px; height: 35px; pad
 #status { bottom: 15px; font-size: 12px; background: color-mix(in srgb, var(--paper) 91%, transparent); border-radius: 5px; padding: 5px 8px; pointer-events: none; }
 #help { bottom: 50px; font-size: 11px; color: var(--compass); pointer-events: none; }
 #saveState {
-  bottom: 80px; z-index: 2; font-size: 12px; max-width: min(400px, 80vw);
+  bottom: 80px; z-index: 2; font-size: 12px; max-width: min(400px, calc(80vw / var(--ui)));
   background: color-mix(in srgb, var(--paper) 93%, transparent); padding: 5px 8px; border-radius: 5px;
 }
 #saveState.error { color: var(--danger); }
 
 /* Marker editor */
 #markerDialog {
-  width: min(410px, calc(100% - 28px)); padding: 20px;
+  width: min(410px, calc(100vw / var(--ui) - 28px)); padding: 20px;
   border: 1px solid var(--line); border-radius: 12px; background: var(--paper); color: var(--ink);
   box-shadow: 0 12px 45px color-mix(in srgb, var(--shadow) 38%, transparent);
 }
@@ -101,7 +106,7 @@ button.icon { display: grid; place-items: center; width: 35px; height: 35px; pad
   .legend-row { font-size: 11px; margin-top: 5px; }
   #compass { width: 75px; height: 75px; right: 7px; top: 8px; }
   #mapControls { top: 92px; right: 8px; }
-  #tools { bottom: 8px; right: 8px; max-width: calc(100% - 16px); }
+  #tools { bottom: 8px; right: 8px; max-width: calc(100vw / var(--ui) - 16px); }
   #status { bottom: 63px; left: 8px; }
   #help { display: none; }
   #filterPanel, .side { bottom: 120px; }

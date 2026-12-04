@@ -842,6 +842,11 @@ class WorldsTest(TempDirCase):
         for bad in ('nope', 'Dark', '', None, 5, ['dark']):
             with self.assertRaisesRegex(ValueError, 'Unknown theme', msg=repr(bad)):
                 self.worlds.remember(theme=bad)
+        self.worlds.remember(scale=1.25)
+        self.assertEqual(Worlds(self.root).settings()['scale'], 1.25)
+        for bad in (2, 0.5, 0.6, 0, True, '1', None, [1]):  # only the scales offered, and True is not 1
+            with self.assertRaisesRegex(ValueError, 'Unknown interface scale', msg=repr(bad)):
+                self.worlds.remember(scale=bad)
         for damaged in ('{broken', '[]', 'null', b'\xff\xfe'):
             self.put('worlds/.settings.json', damaged)
             self.assertEqual(self.worlds.settings(), {}, damaged)
