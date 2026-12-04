@@ -1,9 +1,10 @@
 'use strict';
 
-// Fixed data from Python: live means a server hosts the page and saves what is changed on it,
-// kindGroups is {group: {kind: [name, icon]}} for the catalog, biomes is {biome: name}, emptyExtent
-// is the frame of a world with no map, labelOffset is where the label of a map marker goes unless
-// the marker says otherwise, limits are the longest texts the server takes: {text, kindName, kindIcon}.
+// Fixed data from Python: live means a server hosts the page and saves what is changed on it (the
+// standalone page only shows the map), kindGroups is {group: {kind: [name, icon]}} for the catalog,
+// biomes is {biome: name}, emptyExtent is the frame of a world with no map, labelOffset is where the
+// label of a marker goes unless the marker says otherwise, limits are the longest texts the server
+// takes: {text, kindName, kindIcon}.
 // texts is the dictionary of the language the page speaks, language its code, languages {code: name};
 // theme is the id of the theme shown, themes {id: name}.
 const { live, kindGroups, biomes, emptyExtent, labelOffset, limits, texts, language, languages, theme, themes } = window.ATLAS;
@@ -14,20 +15,17 @@ const { live, kindGroups, biomes, emptyExtent, labelOffset, limits, texts, langu
 //   undo, redo      how many changes of the map can be undone and redone
 //   extent, home    the "whole map" frame [x, y, w, h], and [x, y] of the home marker or null
 //   land, pins, legend, count   the drawing, ready to insert, and the number of islands
-//   areas           the datasets themselves, in file order
-//   markers         personal markers; customKinds is {kind: [name, icon]} added to this world
+//   areas           the datasets themselves, in file order, with the markers on their islands
+//   customKinds     {kind: [name, icon]} added to this world
 //   error           instead of everything from extent on, when the files of the world cannot be read
 // applyScene() puts a scene on the page and into the variables below.
 let scene = null;
 let extent = null;
 let home = null;
 let areas = [];
-let personal = [];
 let customKinds = {};
 let kinds = {};
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-const EXPORT_KEY = 'valheim-atlas-changes-v3:';
 const POLL_MS = 2000;
 const ATTEMPTS = 3; // times a change is made again after the world turned out to have changed
 const VERTEX_RADIUS = 10; // px around a draft point that grab it
@@ -47,53 +45,39 @@ function t(key, params = {}) {
 
 const map = $('#map');
 const waterRects = [$('#waterBase'), $('#water')];
-const markerLayer = $('#markerLayer');
 const dialog = $('#markerDialog');
 const kindInput = $('#markerKind');
 const nameInput = $('#markerName');
 const doneInput = $('#markerDone');
-const addButton = $('#add');
 
-// panel is the side panel that is open: 'filters', 'draw', 'worlds' or null; fitted says the whole
+// panel is the side panel that is open: 'filters', 'draw', 'worlds', 'settings' or null; fitted says the whole
 // map has been brought into view once, after which the view is the user's.
 const view = { cx: 0, cy: 0, scale: 1, visible: true, panel: null, fitted: false };
 const filters = { hiddenKinds: new Set(), hideDone: false };
-// map is null for a personal marker, or {areaId, islandId, marker} for a marker of a dataset.
+// place is {areaId, islandId, marker}: the island the marker is on, and the marker unless it is a new one.
 // kind is the kind of the marker being edited; busy says a new kind is being saved for it.
-const editor = { id: null, kind: null, position: null, map: null, busy: false };
+const editor = { id: null, kind: null, position: null, place: null, busy: false };
 // Requests go to the server one at a time: queue is the tail of that line, waiting counts what is in
-// it, changing counts the changes among them. pending holds the changes of personal markers the
-// server has not confirmed, oldest first: {op: 'marker', marker} or {op: 'delete_marker', id}; the
-// markers on the page are those of the scene with these applied (a standalone page keeps them for
-// good). failed says a change of a marker did not get through, or could not be kept by the browser; offline says the server did not answer when last asked for news.
-const sync = { queue: Promise.resolve(), waiting: 0, changing: 0, pending: [], failed: false, offline: false };
-// tool: 'island' | 'region' | 'marker' | 'edit' | 'erase' | null. area is the id of the area new islands
+// it, changing counts the changes among them. offline says the server did not answer when last asked for news.
+const sync = { queue: Promise.resolve(), waiting: 0, changing: 0, offline: false };
+// tool: 'island' | 'region' | 'edit' | 'erase' | null. area is the id of the area new islands
 // go to. draft: {kind, area, island, was, points, saving} or null; was tells an edit of an existing
 // shape from a new one: it is that shape as it was when loaded (see shapeOf).
 // undo/redo hold earlier point lists of the draft; hover is the cursor while drawing a new shape.
 // error is what the hint under the tools says instead of the usual advice.
 const draw = { tool: null, area: null, draft: null, undo: [], redo: [], hover: null, error: null };
 const pointers = new Map(); // pointerId -> [x, y] in map pixels
-// The press of the first pointer: {id, button, start, moved, hit, vertex}, plus what it grabbed:
-// a personal marker {marker, offset}, or a dataset marker {mapMarker, labelOnly, shift}.
+// The press of the first pointer: {id, button, start, moved, hit, vertex}, plus the marker it grabbed,
+// if any: {mapMarker, labelOnly, shift}.
 let gesture = null;
 let lastTouch = null;
-let placing = false;
 
 // ---------- Helpers ----------
 
 const clamp = (value, lo, hi) => Math.max(lo, Math.min(hi, value));
 const round2 = (value) => Math.round(value * 100) / 100;
-const markerById = (id) => personal.find((m) => m.id === id);
 // A kind the atlas does not know is still a marker: a plain pin named after the kind.
 const kindOf = (kind) => kinds[kind] ?? [kind, '📍'];
-
-function svgElement(tag, attrs = {}, text = null) {
-  const el = document.createElementNS(SVG_NS, tag);
-  for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value);
-  if (text !== null) el.textContent = text;
-  return el;
-}
 
 // ---------- View: zoom and position ----------
 
@@ -131,8 +115,8 @@ function paint() {
     ['x', 'y', 'width', 'height'].forEach((attr, i) => rect.setAttribute(attr, box[i]));
   }
   const zoomPercent = Math.round(view.scale / fitScale() * 100);
-  $('#status').textContent = t(view.visible ? 'status.markers' : 'status.hidden', { zoom: zoomPercent, count: personal.length });
-  scaleMarkers();
+  const count = $('#markers').querySelectorAll('.marker').length;
+  $('#status').textContent = t(view.visible ? 'status.markers' : 'status.hidden', { zoom: zoomPercent, count });
 }
 
 function fit() {
@@ -166,69 +150,24 @@ function goHome() {
   paint();
 }
 
-// ---------- Personal markers: rendering and filters ----------
+// ---------- Markers: filters ----------
 
 function setMarkersVisible(visible) {
   view.visible = visible;
-  for (const layer of [$('#markers'), markerLayer]) layer.style.display = visible ? '' : 'none';
-  $('#toggle').setAttribute('aria-pressed', String(!visible));
+  $('#markers').style.display = visible ? '' : 'none';
+  $('#toggle').checked = visible;
   paint();
 }
 
-function buildMarker(m) {
-  const [kindLabel, icon] = kindOf(m.kind);
-  const width = clamp(Array.from(m.label).length * 9 + 22, 54, 850);
-  const passive = { 'pointer-events': 'none' };
-  const frame = { 'stroke-width': 1.4, class: 'marker-hit' };
-  const body = svgElement('g', { opacity: m.done ? 0.55 : 1 });
-  body.append(
-    svgElement('circle', { ...frame, r: 13, style: 'fill: var(--paper); stroke: var(--marker-line)' }),
-    svgElement('text', { ...passive, y: 5, 'font-size': 16, 'text-anchor': 'middle' }, icon),
-    svgElement('rect', { ...frame, x: -width / 2, y: 17, width, height: 25, rx: 5, style: 'fill: var(--paper); stroke: var(--line)', 'stroke-width': 1.1 }),
-    svgElement('text', {
-      ...passive, x: 0, y: 34, 'font-size': 14, 'font-weight': 600, style: 'fill: var(--ink)',
-      'text-anchor': 'middle', 'text-decoration': m.done ? 'line-through' : 'none',
-    }, m.label),
-  );
-  if (m.done) {
-    body.append(svgElement('path', { ...passive, d: 'M-10 -10 L10 10 M10 -10 L-10 10', style: 'stroke: var(--danger)', 'stroke-width': 2.8 }));
-  }
-  const group = svgElement('g', { class: 'user-marker', 'data-id': m.id, 'data-kind': m.kind });
-  group.append(body, svgElement('title', {}, t('marker.title', { label: m.label, kind: kindLabel })));
-  return group;
-}
-
-function legendRow([label, icon]) {
-  const row = document.createElement('div');
-  row.className = 'legend-row';
-  row.innerHTML = '<span class="legend-emoji"></span><span></span>';
-  row.firstChild.textContent = icon;
-  row.lastChild.textContent = label;
-  return row;
-}
-
-function drawMarkers() {
-  markerLayer.replaceChildren(...personal.map(buildMarker));
-  $('#markerLegend').replaceChildren(...usedKinds(personal.map((m) => m.kind)).map((kind) => legendRow(kindOf(kind))));
+function listFilters() {
   const onMap = [...document.querySelectorAll('#markers .marker')].map((el) => el.dataset.kind);
-  $('#filterList').replaceChildren(...usedKinds([...onMap, ...personal.map((m) => m.kind)]).map(filterRow));
-  scaleMarkers();
+  $('#filterList').replaceChildren(...usedKinds(onMap).map(filterRow));
   applyFilters();
 }
 
-// Markers keep a readable on-screen size at any map zoom.
-function scaleMarkers() {
-  const factor = 1 / clamp(view.scale, 0.5, 3);
-  for (const group of markerLayer.children) {
-    const m = markerById(group.dataset.id);
-    if (m) group.setAttribute('transform', `translate(${m.position[0]} ${m.position[1]}) scale(${factor})`);
-  }
-}
-
 function applyFilters() {
-  for (const group of document.querySelectorAll('#markers .marker, #markerLayer .user-marker')) {
-    const done = group.dataset.id && markerById(group.dataset.id)?.done;
-    const hidden = filters.hiddenKinds.has(group.dataset.kind) || (filters.hideDone && done);
+  for (const group of document.querySelectorAll('#markers .marker')) {
+    const hidden = filters.hiddenKinds.has(group.dataset.kind) || (filters.hideDone && group.classList.contains('done'));
     group.style.display = hidden ? 'none' : '';
   }
 }
@@ -265,8 +204,7 @@ function listKinds() {
     element.append(...Object.entries(group).map(([kind, [name, icon]]) => new Option(`${icon} ${name}`, kind)));
     return element;
   }));
-  // A new kind is saved to the world folder, so the standalone page cannot add one.
-  if (live) kindInput.append(new Option(t('kinds.new'), ''));
+  kindInput.append(new Option(t('kinds.new'), ''));
   // The marker being edited may be of a kind the atlas does not know: it keeps that kind.
   if (editor.kind && !kinds[editor.kind]) kindInput.append(new Option(kindOf(editor.kind).reverse().join(' '), editor.kind));
   kindInput.value = chosen; // the list may be redrawn under an open editor
@@ -294,18 +232,11 @@ async function createKind() {
 
 // ---------- Marker editor ----------
 
-function setPlacing(value) {
-  placing = value;
-  map.classList.toggle('placing', value);
-  addButton.setAttribute('aria-pressed', String(value));
-  addButton.textContent = t(value ? 'tools.pick' : 'tools.add');
-}
-
-// position is in world coordinates; without it the marker's own is used.
-function openEditor(marker, position, map = null) {
+// place is {areaId, islandId, marker}, without the marker for a new one; position is in world coordinates.
+function openEditor(place, position) {
   if (dialog.open || scene.error) return;
-  setPlacing(false);
-  Object.assign(editor, { id: marker?.id ?? null, kind: marker?.kind ?? null, position: position ?? [...marker.position], map });
+  const { marker } = place;
+  Object.assign(editor, { id: marker?.id ?? null, kind: marker?.kind ?? null, position, place });
   nameInput.setCustomValidity('');
   $('#dialogError').textContent = '';
   listKinds();
@@ -314,8 +245,7 @@ function openEditor(marker, position, map = null) {
   showNewKind();
   nameInput.value = marker?.label ?? '';
   doneInput.checked = !!marker?.done;
-  $('#markerDoneRow').hidden = !!map;
-  $('#dialogTitle').textContent = t(`dialog.${marker ? 'edit' : 'new'}_${map ? 'map_marker' : 'marker'}`);
+  $('#dialogTitle').textContent = t(marker ? 'dialog.edit_marker' : 'dialog.new_marker');
   const [x, y] = editor.position.map((v) => v.toFixed(1));
   $('#dialogPosition').textContent = t('dialog.position', { x, y });
   $('#deleteMarker').hidden = !marker;
@@ -344,35 +274,26 @@ async function submitEditor(e) {
     if (!made) return;
   }
   dialog.close();
-  if (editor.map) {
-    // An existing marker stays where it is: the place is given only for a new one.
-    return saveMapMarker(editor.map, { kind: kindInput.value, label }, editor.id ? undefined : editor.position);
-  }
-  // Whatever else the marker holds, written by hand, stays with it.
-  const marker = {
-    ...markerById(editor.id), id: editor.id ?? newId('m_'), kind: kindInput.value, label,
-    position: editor.position, done: doneInput.checked,
-  };
-  filters.hiddenKinds.delete(marker.kind);
+  // The marker saved is shown, whatever the filters hid.
+  filters.hiddenKinds.delete(kindInput.value);
   setMarkersVisible(true);
-  changeMarker({ op: 'marker', marker });
+  // An existing marker stays where it is: the place is given only for a new one.
+  saveMarker(editor.place, { kind: kindInput.value, label, done: doneInput.checked }, editor.id ? undefined : editor.position);
 }
 
 function deleteEdited() {
   if (!editor.id || !confirm(t('marker.delete_confirm'))) return;
   dialog.close();
-  if (editor.map) return saveMapMarker(editor.map, null);
-  changeMarker({ op: 'delete_marker', id: editor.id });
+  saveMarker(editor.place, null);
 }
 
 // ---------- The world: what the server tells, and the one way to change it ----------
 
-function report(message, isError = false, retry = false) {
+function report(message, isError = false) {
   const el = $('#saveState');
   el.hidden = false;
   el.classList.toggle('error', isError);
   $('#saveMessage').textContent = message;
-  $('#retrySave').hidden = !retry;
 }
 
 async function postJson(url, payload) {
@@ -422,74 +343,6 @@ function found(value) {
   return value;
 }
 
-// The personal markers as this page has them: those of the scene, with every change the server
-// has not confirmed yet applied on top.
-function withPending(markers) {
-  let list = structuredClone(markers);
-  for (const { op, marker, id } of sync.pending) {
-    if (op === 'delete_marker') list = list.filter((m) => m.id !== id);
-    else if (list.some((m) => m.id === marker.id)) list = list.map((m) => (m.id === marker.id ? marker : m));
-    else list.push(marker);
-  }
-  return list;
-}
-
-function showMarkers() {
-  personal = withPending(scene.markers ?? []);
-  drawMarkers();
-  paint();
-}
-
-// A standalone page keeps its changes in the browser, under the name of the world; they are
-// applied to the markers of the file each time it is opened. Only the last change of a marker matters.
-function storePending() {
-  const last = new Map(sync.pending.map((entry) => [entry.id ?? entry.marker.id, entry]));
-  sync.pending = [...last.values()];
-  try {
-    localStorage.setItem(EXPORT_KEY + scene.world, JSON.stringify(sync.pending));
-    sync.failed = false;
-    report(t('save.browser'));
-  } catch (e) {
-    sync.failed = true;
-    report(t('save.not_saved', { reason: e.message }), true);
-  }
-}
-
-// Sends one pending change of a personal marker; it stays pending until the server has taken it.
-async function sendMarker(entry) {
-  report(t('save.saving'));
-  try {
-    await change(entry.op, () => (entry.op === 'marker' ? { marker: entry.marker } : { id: entry.id }));
-  } catch (e) {
-    // Refused as invalid, or about a world that is gone: sending it again cannot help.
-    const final = e.status === 400 || e.status === 404;
-    if (!final) {
-      sync.failed = true;
-      return report(t('save.not_saved', { reason: e.message }), true, true);
-    }
-    sync.pending = sync.pending.filter((other) => other !== entry);
-    showMarkers();
-    return report(t('save.not_saved', { reason: e.message }), true);
-  }
-  sync.pending = sync.pending.filter((other) => other !== entry);
-  if (!sync.pending.length) {
-    sync.failed = false;
-    report(t('save.saved'));
-  }
-}
-
-// Changes a personal marker: on the page at once, on the server as soon as its turn comes.
-function changeMarker(entry) {
-  if (!sync.pending.includes(entry)) sync.pending.push(entry);
-  showMarkers();
-  return live ? sendMarker(entry) : storePending();
-}
-
-function retryMarkers() {
-  sync.failed = false;
-  for (const entry of [...sync.pending]) sendMarker(entry);
-}
-
 // What a shape is as far as editing goes. An edit, or an erasure, is of the shape as it was when
 // picked; regions have no ids, so this is also how one is found again in its island.
 function shapeOf(shape) {
@@ -510,13 +363,13 @@ function draftHolds() {
 }
 
 // Puts a scene on the page. What the user is doing stays: the view, the open panel, the tool,
-// the filters, markers not saved yet, and the shape being drawn as long as what it belongs to is there.
+// the filters, and the shape being drawn as long as what it belongs to is there.
 function applyScene(next) {
   scene = next;
   extent = next.extent ?? emptyExtent;
   home = next.home ?? null;
   areas = next.areas ?? [];
-  // A press in progress goes on, but a map marker being dragged is let go: its drawing is replaced.
+  // A press in progress goes on, but a marker being dragged is let go: its drawing is replaced.
   if (gesture) Object.assign(gesture, { mapMarker: null, shift: null });
   $('#land').innerHTML = next.land ?? '';
   $('#markers').innerHTML = next.pins ?? '';
@@ -525,8 +378,6 @@ function applyScene(next) {
   $('#problem').hidden = !next.error;
   $('#problemText').textContent = next.error ?? '';
   $('#home').disabled = !home;
-  addButton.disabled = !!next.error;
-  if (next.error) setPlacing(false);
   setKinds(next.customKinds ?? {});
   listAreas();
   listWorlds();
@@ -536,8 +387,7 @@ function applyScene(next) {
     setTool(draw.tool);
     drawError(t('draw.put_away'));
   }
-  personal = withPending(next.markers ?? []);
-  drawMarkers();
+  listFilters();
   if (view.fitted) paint();
   else fit();
   view.fitted ||= !next.error;
@@ -590,8 +440,8 @@ async function chooseLanguage(code) {
     location.reload();
   } catch (e) {
     $('#language').value = language;
-    $('#worldHint').classList.add('error');
-    $('#worldHint').textContent = e.message;
+    $('#settingsHint').classList.add('error');
+    $('#settingsHint').textContent = e.message;
   }
 }
 
@@ -603,8 +453,8 @@ async function chooseTheme(id) {
     await queued(() => postJson('/api/settings', { theme: id }));
   } catch (e) {
     document.documentElement.dataset.theme = $('#theme').value = shown;
-    $('#worldHint').classList.add('error');
-    $('#worldHint').textContent = e.message;
+    $('#settingsHint').classList.add('error');
+    $('#settingsHint').textContent = e.message;
   }
 }
 
@@ -653,7 +503,6 @@ function drawHint() {
   const { tool, draft } = draw;
   if (!tool) return t('hint.none');
   if (tool === 'erase') return t('hint.erase');
-  if (tool === 'marker') return t('hint.marker');
   if (tool === 'edit' && !draft) return t('hint.edit_pick');
   if (tool === 'edit') return t('hint.edit');
   if (tool === 'region' && !draft.points.length) return t('hint.region_start');
@@ -691,20 +540,18 @@ function setTool(tool) {
   map.classList.toggle('placing', !!tool);
   if (gesture) gesture.vertex = -1; // a point being dragged belonged to the shape that is put away
   if (fresh) $('#drawName').value = '';
-  if (tool === 'marker') setMarkersVisible(true);
   renderDraft();
 }
 
-// One side panel at a time: 'filters', 'draw', 'worlds', or null for none. The tools belong to the
+// One side panel at a time: 'filters', 'draw', 'worlds', 'settings', or null for none. The tools belong to the
 // draw panel, so whenever the panel changes the tool is put away.
 function setPanel(open) {
   view.panel = open;
-  for (const [button, panel] of Object.entries({ filters: '#filterPanel', draw: '#drawPanel', worlds: '#worldPanel' })) {
+  for (const [button, panel] of Object.entries({ filters: '#filterPanel', draw: '#drawPanel', worlds: '#worldPanel', settings: '#settingsPanel' })) {
     $(panel).hidden = button !== open;
     $('#' + button).setAttribute('aria-expanded', String(button === open));
   }
-  $('#worldHint').textContent = '';
-  if (open) setPlacing(false);
+  $('#worldHint').textContent = $('#settingsHint').textContent = '';
   setTool(null);
 }
 
@@ -775,9 +622,13 @@ function editShape({ areaId, islandId, region, path }) {
   renderDraft();
 }
 
+// An island goes with its regions and markers, and the question says how many markers that is.
 function eraseShape({ areaId, islandId, region }) {
-  if (!confirm(t(region === undefined ? 'island.delete_confirm' : 'region.delete_confirm'))) return;
   const picked = islandById(areaById(areaId).islands, islandId);
+  const sure = region === undefined
+    ? t('island.delete_confirm', { name: picked.name ?? picked.id, markers: markerCount([picked]) })
+    : t('region.delete_confirm');
+  if (!confirm(sure)) return;
   const was = shapeOf(region === undefined ? picked : picked.regions[region]);
   commitArea(() => {
     const area = structuredClone(found(areaById(areaId)));
@@ -788,7 +639,23 @@ function eraseShape({ areaId, islandId, region }) {
   });
 }
 
-// The dataset marker drawn by an element of the map, with the island that holds it.
+// ---------- Markers: every one is on an island, and goes with it ----------
+
+const markerCount = (islands) => islands.reduce((sum, island) => sum + (island.markers?.length ?? 0), 0);
+const markerPosition = ({ areaId, marker }) => shiftPoints([marker.position], areaById(areaId).origin, 1)[0];
+
+// The island at a point of the world, {areaId, islandId}, or null on the sea. Islands drawn later lie on top.
+function islandAt([x, y]) {
+  for (const island of [...document.querySelectorAll('#land [data-island]')].reverse()) {
+    const areaId = island.closest('[data-dataset]').dataset.dataset;
+    const [ox, oy] = areaById(areaId).origin;
+    const land = island.querySelector(':scope > path'); // the filled outline, in the area's own coordinates
+    if (land.isPointInFill(new DOMPoint(x - ox, y - oy))) return { areaId, islandId: island.dataset.island };
+  }
+  return null;
+}
+
+// The marker drawn by an element of the map, with the island that holds it.
 function mapMarkerAt(element) {
   const area = areaById(element.closest('[data-dataset]').dataset.dataset);
   const holds = (island) => island.markers?.find((m) => m.id === element.dataset.marker);
@@ -796,28 +663,41 @@ function mapMarkerAt(element) {
   return { areaId: area.id, islandId: island.id, marker: holds(island) };
 }
 
-// changes is null to delete the marker; position, in world coordinates, is given when it changes.
-function saveMapMarker({ areaId, islandId, marker: old }, changes, position) {
-  return commitArea(() => {
-    const area = structuredClone(found(areaById(areaId)));
-    const island = found(islandById(area.islands, islandId));
-    const markers = island.markers ?? [];
-    const id = old?.id ?? newId('k_');
-    const next = changes && { ...(old ? found(markers.find((m) => m.id === id)) : { id }), ...changes };
-    if (next && position) [next.position] = shiftPoints([position], area.origin, -1);
-    island.markers = old ? markers.flatMap((m) => (m.id !== old.id ? [m] : next ? [next] : [])) : [...markers, next];
-    return area;
-  });
+function editMarker(element) {
+  const place = mapMarkerAt(element);
+  openEditor(place, markerPosition(place));
 }
 
-function markerClick(e, hit) {
-  const drawn = hit.closest('#markers .marker');
-  if (drawn) {
-    const found = mapMarkerAt(drawn);
-    return openEditor(found.marker, shiftPoints([found.marker.position], areaById(found.areaId).origin, 1)[0], found);
-  }
-  const shape = shapeAt(hit);
-  if (shape) openEditor(null, toWorld(e), { areaId: shape.areaId, islandId: shape.islandId });
+function newMarker(e) {
+  const at = toWorld(e);
+  const island = islandAt(at);
+  if (island) openEditor(island, at);
+  else report(t('marker.on_island'));
+}
+
+// changes is null to delete the marker. position, in world coordinates, is given when it changes,
+// with `to`, the island the marker is on from then on, if that is another one: {areaId, islandId}.
+function saveMarker({ areaId, islandId, marker: old }, changes, position, to = { areaId, islandId }) {
+  return commitMarker(() => {
+    const from = structuredClone(found(areaById(areaId)));
+    const area = to.areaId === areaId ? from : structuredClone(found(areaById(to.areaId)));
+    const source = found(islandById(from.islands, islandId));
+    const target = found(islandById(area.islands, to.islandId));
+    const markers = source.markers ?? [];
+    // Whatever else the marker holds, written by hand, stays with it; "done" is kept only while it is true.
+    const next = changes && { ...(old ? found(markers.find((m) => m.id === old.id)) : { id: newId('k_') }), ...changes };
+    if (next && 'done' in changes && !next.done) delete next.done;
+    if (next && position) [next.position] = shiftPoints([position], area.origin, -1);
+    if (old && source === target) {
+      source.markers = markers.flatMap((m) => (m.id !== old.id ? [m] : next ? [next] : []));
+      return area;
+    }
+    source.markers = markers.filter((m) => m.id !== old?.id);
+    // Ids are unique within an area: a marker coming from another one may need a new one.
+    if (area !== from && area.islands.some((island) => island.markers?.some((m) => m.id === next.id))) next.id = newId('k_');
+    target.markers = [...(target.markers ?? []), next];
+    return area === from ? area : [area, from];
+  });
 }
 
 function insidePolygon([x, y], points) {
@@ -849,7 +729,6 @@ function placePeaks(points) {
 
 // hit is the element under the press: the pointer is captured, so the release event has lost it.
 function drawClick(e, hit) {
-  if (draw.tool === 'marker') return markerClick(e, hit);
   const shape = shapeAt(hit);
   if (draw.tool === 'erase') return shape && eraseShape(shape);
   if (!draw.draft) return shape && editShape(shape);
@@ -895,8 +774,9 @@ function renameArea() {
 }
 
 function deleteArea() {
-  const id = draw.area;
-  if (confirm(t('area.delete_confirm', { area: areaById(id).name ?? id }))) commit('delete_area', () => ({ id }));
+  const { id, name, islands } = areaById(draw.area);
+  const sure = t('area.delete_confirm', { area: name ?? id, islands: islands.length, markers: markerCount(islands) });
+  if (confirm(sure)) commit('delete_area', () => ({ id }));
 }
 
 async function finishDraft() {
@@ -960,23 +840,32 @@ function drawError(message) {
 }
 
 // Saves one change of the map. Returns the reply, or null if the change was not saved; the reason
-// is then in the hint under the tools.
-async function commit(op, make) {
+// is then given to fail: by default, to the hint under the tools.
+async function commit(op, make, fail = drawError) {
   draw.error = null;
   try {
     return await change(op, make);
   } catch (e) {
-    drawError(t('save.not_saved', { reason: e.message }));
+    fail(t('save.not_saved', { reason: e.message }));
     return null;
   }
 }
 
-// build returns the area as it should be; its frame is worked out here.
-function commitArea(build) {
+// build returns the area as it should be, or two areas when a marker goes from an island of one to an
+// island of the other: both are then sent in the one change (`also`), which the server saves, and
+// undoes, as one step, so the marker is never in both areas or in neither. Frames are worked out here.
+function commitArea(build, fail) {
   return commit('area', () => {
-    const area = build();
-    return { area: { ...area, bounds: areaBounds(area) } };
-  });
+    const [area, also] = [build()].flat().map((one) => ({ ...one, bounds: areaBounds(one) }));
+    return also ? { area, also } : { area };
+  }, fail);
+}
+
+// Markers are changed with no panel open, so what goes wrong is said where the page says how saving goes.
+async function commitMarker(build) {
+  const saved = await commitArea(build, (message) => report(message, true));
+  if (saved) $('#saveState').hidden = true;
+  return saved;
 }
 
 // Whether undo and redo step through the points of the shape being drawn rather than saved changes.
@@ -987,7 +876,9 @@ function draftSteps() {
 // While a shape is being drawn, history steps through its points; otherwise through saved changes
 // of the map, which the server keeps: the same history for every page that shows the world.
 function stepHistory(redo) {
-  if (!draftSteps()) return (redo ? scene.redo : scene.undo) ? commit(redo ? 'redo' : 'undo') : null;
+  // With the Edit panel closed, a failure is said in the status line, where it can be seen.
+  const fail = view.panel === 'draw' ? drawError : (message) => report(message, true);
+  if (!draftSteps()) return (redo ? scene.redo : scene.undo) ? commit(redo ? 'redo' : 'undo', undefined, fail) : null;
   const [from, to] = redo ? [draw.redo, draw.undo] : [draw.undo, draw.redo];
   if (!from.length) return;
   to.push(draw.draft.points);
@@ -1014,25 +905,19 @@ function onPointerDown(e) {
   // Cancelling the press also keeps the focus where it was, and a focused field swallows the shortcuts.
   document.activeElement?.blur();
   const point = toLocal(e);
-  const target = draw.tool ? null : e.target.closest('.user-marker');
   if (pointers.size) {
     // Second finger: this is now a pinch, not a press or a drag of a marker or a draft point.
     if (gesture?.mapMarker) shiftMapMarker(gesture.mapMarker);
-    if (gesture?.entry) changeMarker(gesture.entry);
-    if (gesture) Object.assign(gesture, { moved: true, marker: null, mapMarker: null, vertex: -1 });
+    if (gesture) Object.assign(gesture, { moved: true, mapMarker: null, vertex: -1 });
   } else {
     gesture = {
       id: e.pointerId, button: e.button, start: point, moved: false, hit: e.target,
       vertex: e.button === 0 ? vertexAt(e) : -1,
     };
-    if (draw.tool === 'marker' && e.button === 0) {
+    // With no tool in hand a marker can be taken: to open it, or to drag it or its label elsewhere.
+    if (live && !draw.tool && e.button === 0) {
       gesture.mapMarker = e.target.closest('#markers .marker');
       gesture.labelOnly = e.target.matches('.marker > rect, .marker > text');
-    }
-    if (target && e.button === 0) {
-      const marker = markerById(target.dataset.id);
-      const at = toWorld(e);
-      Object.assign(gesture, { marker, offset: [marker.position[0] - at[0], marker.position[1] - at[1]] });
     }
   }
   map.setPointerCapture(e.pointerId);
@@ -1053,20 +938,6 @@ function onPointerMove(e) {
   pointers.set(e.pointerId, point);
   if (gesture && Math.hypot(point[0] - gesture.start[0], point[1] - gesture.start[1]) > DRAG_THRESHOLD) {
     gesture.moved = true;
-  }
-  if (gesture?.marker && gesture.id === e.pointerId) {
-    if (gesture.moved) {
-      if (!gesture.entry) {
-        // The marker is taken in hand: from here on it is a change of its own, not yet saved.
-        gesture.entry = { op: 'marker', marker: { ...gesture.marker } };
-        gesture.marker = gesture.entry.marker;
-        sync.pending.push(gesture.entry);
-        personal = withPending(scene.markers);
-      }
-      gesture.marker.position = toWorld(e).map((v, i) => round2(v + gesture.offset[i]));
-      drawMarkers();
-    }
-    return;
   }
   if (gesture?.mapMarker && gesture.id === e.pointerId) {
     if (gesture.moved) {
@@ -1096,21 +967,19 @@ function onPointerEnd(e) {
   if (!pointers.has(e.pointerId)) return;
   pointers.delete(e.pointerId);
   if (gesture?.id === e.pointerId) {
-    const { marker, entry, mapMarker, labelOnly, shift, moved, hit, vertex, button } = gesture;
+    const { mapMarker, labelOnly, shift, moved, hit, vertex, button } = gesture;
     const clicked = !moved && e.type === 'pointerup' && button === 0;
     gesture = null;
     if (mapMarker && shift) moveMapMarker(mapMarker, shift, labelOnly);
-    else if (entry) changeMarker(entry);
-    else if (marker && clicked) openEditor(marker);
+    else if (mapMarker && clicked) editMarker(mapMarker);
     else if (clicked && vertex === 0 && draw.tool !== 'edit') finishDraft();
     else if (clicked && draw.tool && vertex < 0) drawClick(e, hit);
-    else if (clicked && placing) openEditor(null, toWorld(e));
   }
   lastTouch = touchSnapshot();
   if (!lastTouch) map.classList.remove('drag');
 }
 
-// The parts of a drawn dataset marker, and where its leader line runs: from the icon to the label.
+// The parts of a drawn marker, and where its leader line runs: from the icon to the label.
 function mapMarkerParts(element) {
   const [leader, , box, text] = [...element.children].slice(1);
   leader.dataset.d ??= leader.getAttribute('d');
@@ -1128,13 +997,21 @@ function shiftMapMarker(element, [dx, dy] = [0, 0], labelOnly = false) {
   leader.setAttribute('d', labelOnly ? `M${x} ${y} L${labelX + dx} ${labelY + dy}` : leader.dataset.d);
 }
 
+// A drop after a drag by [dx, dy]: the label moves alone, or the marker goes to the island under
+// its icon, of whichever area; on the sea it goes back where it was.
 function moveMapMarker(element, [dx, dy], labelOnly) {
-  const found = mapMarkerAt(element);
+  const place = mapMarkerAt(element);
   const { x, y, labelX, labelY } = mapMarkerParts(element);
-  const [worldX, worldY] = shiftPoints([found.marker.position], areaById(found.areaId).origin, 1)[0];
+  const [worldX, worldY] = markerPosition(place);
+  const to = [worldX + dx, worldY + dy];
+  const island = islandAt(to);
+  if (!labelOnly && !island) {
+    shiftMapMarker(element);
+    return report(t('marker.on_island'));
+  }
   const saving = labelOnly
-    ? saveMapMarker(found, { label_offset: [round2(labelX - x + dx), round2(labelY - y + dy)] })
-    : saveMapMarker(found, {}, [worldX + dx, worldY + dy]);
+    ? saveMarker(place, { label_offset: [round2(labelX - x + dx), round2(labelY - y + dy)] })
+    : saveMarker(place, {}, to, island);
   // A save that failed leaves the marker where it is on file.
   saving.then((saved) => saved || shiftMapMarker(element));
 }
@@ -1142,13 +1019,13 @@ function moveMapMarker(element, [dx, dy], labelOnly) {
 function onKeyDown(e) {
   if (dialog.open || ['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
   // By key position, so the shortcuts work in any keyboard layout.
-  if (view.panel === 'draw' && (e.ctrlKey || e.metaKey) && ['KeyZ', 'KeyY'].includes(e.code)) {
+  // Undo and redo are of the world, markers included, so they work with or without the Edit panel.
+  if (live && (e.ctrlKey || e.metaKey) && ['KeyZ', 'KeyY'].includes(e.code)) {
     e.preventDefault();
     return stepHistory(e.code === 'KeyY' || e.shiftKey);
   }
   if (draw.tool && e.key === 'Enter') return finishDraft();
   if (draw.tool && e.key === 'Escape') return cancelDraft();
-  if (e.key === 'Escape') return setPlacing(false);
   const actions = {
     '+': () => zoom(ZOOM_STEP),
     '=': () => zoom(ZOOM_STEP),
@@ -1171,26 +1048,26 @@ map.addEventListener('wheel', (e) => {
   e.preventDefault();
   zoom(Math.exp(-clamp(e.deltaY, -200, 200) * 0.002), ...toLocal(e));
 }, { passive: false });
+// Markers are changed on the served page only, and with no tool in hand.
 map.addEventListener('dblclick', (e) => {
-  if (!draw.tool && !e.target.closest('.user-marker, .marker')) openEditor(null, toWorld(e));
+  if (live && !draw.tool && !scene.error && !e.target.closest('.marker')) newMarker(e);
 });
 map.addEventListener('contextmenu', (e) => {
   if (draw.draft) {
     e.preventDefault();
     return removeVertex(e);
   }
-  const target = e.target.closest('.user-marker');
+  const target = live && !draw.tool && e.target.closest('#markers .marker');
   if (!target) return;
   e.preventDefault();
-  openEditor(markerById(target.dataset.id));
+  editMarker(target);
 });
 map.addEventListener('pointerdown', onPointerDown);
 map.addEventListener('pointermove', onPointerMove);
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) map.addEventListener(type, onPointerEnd);
 window.addEventListener('keydown', onKeyDown);
 window.addEventListener('beforeunload', (e) => {
-  // A standalone page keeps every change in the browser at once; it has nothing on its way unless that failed.
-  if (sync.changing || (live ? sync.pending.length : sync.failed) || draw.draft?.points.length) {
+  if (sync.changing || draw.draft?.points.length) {
     e.preventDefault();
     e.returnValue = '';
   }
@@ -1200,17 +1077,11 @@ $('#plus').onclick = () => zoom(ZOOM_STEP);
 $('#minus').onclick = () => zoom(1 / ZOOM_STEP);
 $('#fit').onclick = fit;
 $('#home').onclick = goHome;
-$('#toggle').onclick = () => setMarkersVisible(!view.visible);
-$('#retrySave').onclick = retryMarkers;
-for (const name of ['filters', 'draw', 'worlds']) $('#' + name).onclick = () => togglePanel(name);
+$('#toggle').onchange = (e) => setMarkersVisible(e.target.checked);
+for (const name of ['filters', 'draw', 'worlds', 'settings']) $('#' + name).onclick = () => togglePanel(name);
 $('#hideDone').onchange = (e) => {
   filters.hideDone = e.target.checked;
   applyFilters();
-};
-addButton.onclick = () => {
-  if (view.panel === 'draw') setPanel(null);
-  if (!view.visible) setMarkersVisible(true);
-  setPlacing(!placing);
 };
 kindInput.onchange = showNewKind;
 $('#kindLabel').oninput = () => $('#kindLabel').setCustomValidity('');
@@ -1219,7 +1090,9 @@ $('#markerForm').onsubmit = submitEditor;
 $('#cancelMarker').onclick = () => dialog.close();
 $('#deleteMarker').onclick = deleteEdited;
 
-$('#draw').hidden = $('#worlds').hidden = !live;
+$('#draw').hidden = $('#worlds').hidden = $('#settings').hidden = !live;
+if (!live) $('#help').textContent = t('help.view');
+map.classList.toggle('live', live);
 $('#world').onchange = (e) => openWorld(e.target.value);
 $('#language').onchange = (e) => chooseLanguage(e.target.value);
 $('#theme').onchange = (e) => chooseTheme(e.target.value);
@@ -1239,18 +1112,10 @@ $('#drawFinish').onclick = finishDraft;
 for (const button of document.querySelectorAll('#drawPanel [data-tool]')) {
   button.onclick = () => setTool(draw.tool === button.dataset.tool ? null : button.dataset.tool);
 }
-// Focus left on a panel button would swallow the drawing shortcuts.
-$('#drawPanel').addEventListener('click', (e) => e.target.closest('button')?.blur());
+// Focus left on a button would swallow the keyboard shortcuts.
+for (const panel of ['#drawPanel', '#tools', '#mapControls']) $(panel).addEventListener('click', (e) => e.target.closest('button')?.blur());
 
 // ---------- Startup ----------
-
-// What a standalone page finds in the browser and takes for a change of a marker.
-function isChange(entry) {
-  const m = entry?.marker;
-  return entry?.op === 'delete_marker' ? typeof entry.id === 'string'
-    : entry?.op === 'marker' && [m?.id, m?.kind, m?.label].every((value) => typeof value === 'string')
-      && Array.isArray(m.position) && m.position.length === 2 && m.position.every(Number.isFinite);
-}
 
 // On a narrow screen an open legend would cover the map.
 if (window.innerWidth <= 650) $('#legend').open = false;
@@ -1262,17 +1127,9 @@ $('#theme').value = theme;
 $('#drawName').maxLength = nameInput.maxLength = limits.text;
 $('#kindLabel').maxLength = limits.kindName;
 $('#kindIcon').maxLength = limits.kindIcon;
-if (!live) {
-  // Standalone HTML: the changes of markers made in this browser, to be applied to those of the file.
-  let stored = null;
-  try { stored = JSON.parse(localStorage.getItem(EXPORT_KEY + window.ATLAS.scene.world)); } catch { /* nothing usable is stored */ }
-  if (Array.isArray(stored)) sync.pending = stored.filter(isChange);
-}
 applyScene(window.ATLAS.scene);
 if (live) {
   setInterval(poll, POLL_MS);
   window.addEventListener('focus', poll);
-} else {
-  report(t('save.standalone'));
 }
 new ResizeObserver(paint).observe(map);

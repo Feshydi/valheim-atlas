@@ -9,7 +9,6 @@ from atlas.storage import LOCK_FILE
 from atlas.world import World
 
 ROOT = Path(__file__).resolve().parent.parent
-MARKER = {'id': 'm_1', 'kind': 'portal', 'label': 'Portal', 'position': [1, 2.5], 'done': False}
 AMBER = {'custom_1': ['Amber', '🟡']}
 
 # Names no world may have: each would leave the folder of the worlds, hide in it, or upset Windows.
@@ -17,10 +16,6 @@ BAD_WORLD_NAMES = ['', ' ', '.', '..', '../escape', '..\\escape', 'sub/escape', 
                    'C:\\escape', '.hidden', '.deleted', 'escape.', 'escape ', ' escape', '-escape', 'x' * 60,
                    'con', 'NUL', 'Aux.txt', 'com1', 'LPT9.a.b', 'COM¹', 'lpt²', 'Com³.log', 'con .txt', 'nul ', 'a\nb', 'a\x00b', 'a*b', 'a?b', 'a|b', 'a<b', 'a"b',
                    'a:b', None, 5, True, ['escape'], {'escape': 1}]
-
-
-def markers_doc(*markers):
-    return {'schema_version': 1, 'markers': list(markers)}
 
 
 def kinds_doc(kinds=AMBER):

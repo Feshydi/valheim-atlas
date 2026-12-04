@@ -1,6 +1,6 @@
 """Worlds on disk, and the one way anything in them is read or changed.
 
-A world is a folder: one dataset ("area") per JSON file, plus markers.json and kinds.json.
+A world is a folder: one dataset ("area") per JSON file, plus kinds.json.
 Every reader gets a snapshot with the revision of the folder it was taken from, and every
 change names the revision it was made against. A change against anything but the current
 revision is refused, whoever made the difference: another page, or a file edited by hand.
@@ -15,12 +15,10 @@ from typing import NamedTuple
 from .datasets import validate_dataset
 from .i18n import Problem, known
 from .kinds import PREFIX, number_of, validate_kind, validate_kinds
-from .markers import validate_markers
 from . import theming
 from .storage import MAX_FILE, encode, locked, read_json, write_bytes, write_json
 from .validation import SCHEMA_VERSION, claim_id, field, schema, text
 
-MARKER_FILE = 'markers.json'
 KINDS_FILE = 'kinds.json'
 # Next to the worlds, under names no world can have: a world name never starts with a dot.
 SETTINGS_FILE = '.settings.json'
@@ -48,7 +46,6 @@ class NotFound(Problem):
 
 class Snapshot(NamedTuple):
     datasets: list  # in file order
-    markers: list   # personal markers
     kinds: dict     # {kind: [name, icon]} added to this world
     revision: str
     undo: int       # how many changes of the map can be undone, and redone
@@ -61,13 +58,18 @@ def _natural(path):
             for part, text in re.findall(r'([0-9]+)|([^0-9]+)', path.name)]
 
 
+# How long after a change a file's time of change can still be shared by a second write.
+# ponytail: 2 s covers FAT's 2-second clock and NTFS's lazy updates; a network folder with a skewed clock may need more.
+SETTLED_NS = 2_000_000_000
+
+
 class World:
     def __init__(self, folder):
         self.folder = folder
         self._lock = threading.Lock()
-        self._undo, self._redo = [], []  # (file name, its bytes before the change or None)
+        self._undo, self._redo = [], []  # one list per change: [(file name, its bytes before the change or None)]
         self._seen = None  # the revision this world last had in our hands
-        self._hashes = {}  # file name -> (size, time of change, hash): a file is read again only when changed
+        self._hashes = {}  # file name -> (size, time of change, hash, when hashed): a file is read again only when changed
 
     @property
     def name(self):
@@ -81,14 +83,18 @@ class World:
     def _revision(self):
         """A hash of the names and contents of the files. Asked for often, so a file is read only
         when its size or time of change differs from the last look; one too large to be a
-        document is not read at all."""
+        document is not read at all.
+
+        A file hashed soon after it changed is read again: the clock of a file system is coarse,
+        and a second write of the same size in the same tick would look like no change at all.
+        """
         digest, hashes = hashlib.sha256(), {}
         for path in self._files():
             stat = path.stat()
             known = self._hashes.get(path.name, ())
-            if known[:2] != (stat.st_size, stat.st_mtime_ns):
+            if known[:2] != (stat.st_size, stat.st_mtime_ns) or known[3] - stat.st_mtime_ns < SETTLED_NS:
                 content = path.read_bytes() if stat.st_size <= MAX_FILE else b''
-                known = (stat.st_size, stat.st_mtime_ns, hashlib.sha256(content).hexdigest())
+                known = (stat.st_size, stat.st_mtime_ns, hashlib.sha256(content).hexdigest(), time.time_ns())
             hashes[path.name] = known
             digest.update(f'{path.name}\0{known[0]}\0{known[2]}\0'.encode('utf-8'))
         self._hashes = hashes
@@ -103,27 +109,27 @@ class World:
             self._seen = now
         return now
 
-    def _fixed(self, name):
-        """The path of one of the two fixed files, however its name is cased on disk."""
-        return next((path for path in self._files() if path.name.lower() == name), self.folder / name)
+    def _kinds_file(self):
+        """The path of the kinds file, however its name is cased on disk."""
+        return next((path for path in self._files() if path.name.lower() == KINDS_FILE), self.folder / KINDS_FILE)
 
-    def _fixed_doc(self, name, key, empty):
-        """The whole document of one of the two fixed files; its `key` holds what the atlas keeps there."""
-        path = self._fixed(name)
+    def _kinds_doc(self):
+        """The whole document of the kinds file; its 'kinds' holds what the atlas keeps there."""
+        path = self._kinds_file()
         if not path.exists():
-            return {'schema_version': SCHEMA_VERSION, key: empty}
+            return {'schema_version': SCHEMA_VERSION, 'kinds': {}}
         if not path.is_file():
             raise Problem('error.folder')
         doc = read_json(path)
         schema(doc)
-        field(doc, key)
+        field(doc, 'kinds')
         return doc
 
     def _load(self):
-        """Everything in the folder, validated: ([(path, dataset)], markers, kinds). Errors name the file."""
+        """Everything in the folder, validated: ([(path, dataset)], kinds). Errors name the file."""
         datasets, ids = [], set()
         for path in self._files():
-            if path.name.lower() in (MARKER_FILE, KINDS_FILE):
+            if path.name.lower() == KINDS_FILE:
                 continue
             try:
                 dataset = validate_dataset(read_json(path))
@@ -131,18 +137,11 @@ class World:
             except ValueError as e:
                 raise Problem('error.in_file', file=path.name, reason=e) from None
             datasets.append((path, dataset))
-        fixed = []
-        for name, key, empty, validate in ((MARKER_FILE, 'markers', [], validate_markers),
-                                           (KINDS_FILE, 'kinds', {}, validate_kinds)):
-            try:
-                fixed.append(validate(self._fixed_doc(name, key, empty)[key]))
-            except ValueError as e:
-                raise Problem('error.in_file', file=self._fixed(name).name, reason=e) from None
-        return (datasets, *fixed)
-
-    def _store(self, name, key, value):
-        """Put what the atlas keeps in one of the two fixed files; whatever else the file holds stays."""
-        self._set(self._fixed(name), encode({**self._fixed_doc(name, key, value), key: value}))
+        try:
+            kinds = validate_kinds(self._kinds_doc()['kinds'])
+        except ValueError as e:
+            raise Problem('error.in_file', file=self._kinds_file().name, reason=e) from None
+        return datasets, kinds
 
     def stamp(self):
         """(revision, undo, redo) without reading what the files hold: cheap enough to ask often."""
@@ -151,8 +150,8 @@ class World:
 
     def _snapshot(self):
         revision = self._sync()
-        datasets, markers, kinds = self._load()
-        return Snapshot([dataset for _, dataset in datasets], markers, kinds,
+        datasets, kinds = self._load()
+        return Snapshot([dataset for _, dataset in datasets], kinds,
                         revision, len(self._undo), len(self._redo))
 
     def read(self):
@@ -188,23 +187,34 @@ class World:
         else:
             write_bytes(path, data)
 
-    def _put(self, path, data):
-        """Write a dataset file (None removes it) and remember what was there, for undo."""
-        before = path.read_bytes() if path.exists() else None
-        self._set(path, data)
-        self._undo.append((path.name, before))
+    def _put(self, *files):
+        """Write dataset files, each a (path, bytes or None to remove it), as one change; remember what
+        was there, for undo."""
+        self._undo.append(self._swap(files))
         del self._undo[:-HISTORY_LIMIT]
         self._redo.clear()
+
+    def _swap(self, files):
+        """Write (path, data) pairs as one: if one cannot be written, those written already are put
+        back as they were, so a change of two files never stays half made. Returns the files as they
+        were before, by file name."""
+        before = [(path.name, path.read_bytes() if path.exists() else None) for path, _ in files]
+        written = []
+        try:
+            for (path, data), (_, was) in zip(files, before):
+                self._set(path, data)
+                written.append((path, was))
+        except BaseException:
+            for path, was in reversed(written):
+                self._set(path, was)  # ponytail: if putting back fails too, the files say what happened
+            raise
+        return before
 
     def _step(self, source, target, what):
         if not source:
             raise Problem(f'error.nothing_to_{what}')
-        name, data = source[-1]
-        path = self.folder / name
-        current = path.read_bytes() if path.exists() else None
-        self._set(path, data)
+        target.append(self._swap([(self.folder / name, data) for name, data in source[-1]]))
         source.pop()
-        target.append((name, current))
 
     @staticmethod
     def _file_of(datasets, dataset_id):
@@ -214,8 +224,15 @@ class World:
         raise Problem('error.no_area', id=repr(dataset_id))
 
     def _save_area(self, loaded, payload):
-        area = validate_dataset(field(payload, 'area'))
-        self._put(self._file_of(loaded[0], area['id']), encode(area))
+        """An area as it should be. With `also`, a second area changes in the same step: a marker
+        dragged from an island of one area onto an island of another leaves the first and joins the
+        second at once, so it is never in both or in neither, and one undo takes it back."""
+        areas = [validate_dataset(field(payload, 'area'))]
+        if 'also' in payload:
+            areas.append(validate_dataset(payload['also']))
+            if areas[1]['id'] == areas[0]['id']:
+                raise Problem('error.change')
+        self._put(*((self._file_of(loaded[0], area['id']), encode(area)) for area in areas))
 
     def _new_area(self, loaded, payload):
         name = text(payload.get('name'), 'Area name')
@@ -228,42 +245,26 @@ class World:
             number += 1
         area = {'schema_version': SCHEMA_VERSION, 'id': f'area_{number}', 'name': name,
                 'origin': [0, 0], 'bounds': [0, 0, 1, 1], 'islands': []}
-        self._put(self.folder / f'{area["id"]}.json', encode(area))
+        self._put((self.folder / f'{area["id"]}.json', encode(area)))
         return {'area': area['id']}
 
     def _delete_area(self, loaded, payload):
-        self._put(self._file_of(loaded[0], payload.get('id')), None)
-
-    def _save_marker(self, loaded, payload):
-        """Put one personal marker: in the place of the one with its id, or after the others."""
-        marker, markers = field(payload, 'marker'), loaded[1]
-        ids = [m['id'] for m in markers]
-        at = ids.index(marker.get('id')) if isinstance(marker, dict) and marker.get('id') in ids else len(markers)
-        self._store(MARKER_FILE, 'markers', validate_markers([*markers[:at], marker, *markers[at + 1:]]))
-
-    def _delete_marker(self, loaded, payload):
-        """Asking twice is fine: a marker that is not there is as deleted as it gets, and nothing is written."""
-        marker_id = text(field(payload, 'id'), 'Marker id')
-        kept = [m for m in loaded[1] if m['id'] != marker_id]
-        if len(kept) < len(loaded[1]):
-            self._store(MARKER_FILE, 'markers', kept)
+        self._put((self._file_of(loaded[0], payload.get('id')), None))
 
     def _new_kind(self, loaded, payload):
-        datasets, markers, kinds = loaded
+        datasets, kinds = loaded
         value = validate_kind(payload.get('label'), payload.get('icon'))
         # A number is never given twice: not even one whose kind was removed while markers still use it.
-        used = [*kinds, *(m['kind'] for m in markers),
-                *(m['kind'] for _, d in datasets for island in d['islands'] for m in island.get('markers', []))]
+        used = [*kinds, *(m['kind'] for _, d in datasets for island in d['islands'] for m in island.get('markers', []))]
         kind = f'{PREFIX}{1 + max(map(number_of, used), default=0)}'
-        self._store(KINDS_FILE, 'kinds', validate_kinds({**kinds, kind: value}))
+        # Whatever else the file holds stays.
+        self._set(self._kinds_file(), encode({**self._kinds_doc(), 'kinds': validate_kinds({**kinds, kind: value})}))
         return {'kind': kind}
 
     _CHANGES = {
         'area': _save_area,
         'new_area': _new_area,
         'delete_area': _delete_area,
-        'marker': _save_marker,
-        'delete_marker': _delete_marker,
         'new_kind': _new_kind,
         'undo': lambda self, loaded, payload: self._step(self._undo, self._redo, 'undo'),
         'redo': lambda self, loaded, payload: self._step(self._redo, self._undo, 'redo'),

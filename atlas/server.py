@@ -49,7 +49,7 @@ class AtlasServer(ThreadingHTTPServer):
     def shown(self, world, snapshot, language):
         """What a page shows of the world as the snapshot has it."""
         return {'world': world.name, 'worlds': self.worlds.names(),
-                'etag': self.etag(world, language, snapshot[3:]), **scene(snapshot, language)}
+                'etag': self.etag(world, language, snapshot[2:]), **scene(snapshot, language)}
 
     def scene(self, world, language):
         """What a page shows of the world; if its files cannot be read, the reason instead of the map."""

@@ -16,10 +16,10 @@ from atlas.i18n import Problem, say, words
 from atlas.server import AtlasServer, serve
 from atlas.storage import LOCK_FILE, MAX_FILE
 from atlas.world import Conflict, NotFound, World
-from tests.helpers import AMBER, BAD_WORLD_NAMES, DRAWN_ISLAND, MARKER, TempDirCase, dataset, kinds_doc, markers_doc, page_config, tree
+from tests.helpers import AMBER, BAD_WORLD_NAMES, DRAWN_ISLAND, TempDirCase, dataset, kinds_doc, page_config, tree
 
 SCENE_KEYS = {'world', 'worlds', 'etag', 'revision', 'undo', 'redo', 'extent', 'home', 'land', 'pins', 'legend', 'count',
-              'areas', 'markers', 'customKinds'}
+              'areas', 'customKinds'}
 FRAMING = "frame-ancestors 'none'"
 RESERVED = dataset(file='../../escape.json', state='deleted', deleted=True, world='South', base='0' * 16, op='delete_area',
                    area={'id': 'x'}, name='Kept')
@@ -30,7 +30,7 @@ class ServerCase(TempDirCase):
         super().setUp()
         self.root = self.tmp / 'worlds'
         self.put('worlds/North/01.json', dataset())
-        self.put('worlds/South/markers.json', markers_doc(MARKER))
+        self.put('worlds/South/kinds.json', kinds_doc())
         self.server = AtlasServer(0, self.root)
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -89,9 +89,9 @@ class PageAndSceneTest(ServerCase):
             self.assertEqual(self.request('GET', path, Host='evil.example')[0], 403, path)
             self.assertEqual(self.request('GET', path, Host=f'evil.example:{self.server.server_port}')[0], 403, path)
             self.assertEqual(self.request('GET', path, Host=local)[0], 200, path)
-        body = {'world': 'North', 'base': self.scene()['revision'], 'op': 'marker', 'marker': MARKER}
+        body = {'world': 'North', 'base': self.scene()['revision'], 'op': 'area', 'area': dataset(name='Local')}
         self.assertEqual(self.post('/api/change', body, Origin=f'http://{local}', Host=local)[0], 200)
-        self.assertEqual(self.scene()['markers'], [MARKER])
+        self.assertEqual(self.scene()['areas'], [dataset(name='Local')])
 
     def test_page_carries_the_scene_of_the_world(self):
         code, headers, text = self.request('GET', '/')
@@ -110,7 +110,7 @@ class PageAndSceneTest(ServerCase):
         self.assertEqual(world_at('/'), 'North')  # the first one, while none was shown
         self.assertEqual(world_at('/?v=1'), 'North')
         self.assertEqual(world_at('/?world=South'), 'South')
-        self.assertEqual(self.shown_by_page('/?world=South')['scene']['markers'], [MARKER])
+        self.assertEqual(self.shown_by_page('/?world=South')['scene']['customKinds'], AMBER)
         for path in ('/', '/?world=Gone', '/?world=', '/?world=..%2F..', '/?world=.deleted', '/?world=con', '/?world=North%2F..%2FSouth'):
             self.assertEqual(world_at(path), 'South', path)
         self.assertEqual(world_at('/?world=north'), 'North')
@@ -124,14 +124,14 @@ class PageAndSceneTest(ServerCase):
         self.assertEqual((code, headers['Content-Type']), (200, 'application/json; charset=utf-8'))
         shown = json.loads(text)
         self.assertEqual(shown.keys(), SCENE_KEYS)
-        self.assertEqual((shown['world'], shown['worlds'], shown['areas'], shown['markers'], shown['customKinds'], shown['count']),
-                         ('North', ['North', 'South'], [dataset()], [], {}, 1))
+        self.assertEqual((shown['world'], shown['worlds'], shown['areas'], shown['customKinds'], shown['count']),
+                         ('North', ['North', 'South'], [dataset()], {}, 1))
         self.assertEqual((shown['undo'], shown['redo'], shown['extent'], shown['home']), (0, 0, [-55, -65, 230, 220], [11, 22]))
         self.assertIn('<g data-island="i">', shown['land'])
         self.assertIn('data-marker="h"', shown['pins'])
         self.assertIn('legend-row', shown['legend'])
         self.assertEqual(self.scene('north')['world'], 'North')
-        self.assertEqual((self.scene('South')['markers'], self.scene('South')['count']), ([MARKER], 0))
+        self.assertEqual((self.scene('South')['customKinds'], self.scene('South')['count']), (AMBER, 0))
 
     def test_scene_is_not_sent_again_until_there_is_something_new_to_show(self):
         def answer(etag):
@@ -140,7 +140,7 @@ class PageAndSceneTest(ServerCase):
 
         news = {
             'a dataset edited by hand': lambda: self.put('worlds/North/01.json', dataset(notes='by hand')),
-            'markers edited by hand': lambda: self.put('worlds/North/markers.json', markers_doc(MARKER)),
+            'kinds edited by hand': lambda: self.put('worlds/North/kinds.json', kinds_doc()),
             'a file broken by hand': lambda: self.put('worlds/North/01.json', '{broken'),
             'a file mended by hand': lambda: self.put('worlds/North/01.json', dataset()),
             'an area saved': lambda: self.assertEqual(self.change('area', area=dataset(name='Saved'))[0], 200),
@@ -168,14 +168,14 @@ class PageAndSceneTest(ServerCase):
         self.assertRegex(shown['error'], r'^02 \(b\)\.json: bounds')
         on_page = self.shown_by_page('/?world=North')['scene']
         self.assertEqual(on_page, shown)
-        self.assertEqual(self.scene('South')['markers'], [MARKER])  # the other worlds are as they were
-        for op, payload in (('area', {'area': dataset()}), ('marker', {'marker': MARKER}), ('new_area', {'name': 'New'})):
+        self.assertEqual(self.scene('South')['customKinds'], AMBER)  # the other worlds are as they were
+        for op, payload in (('area', {'area': dataset()}), ('new_kind', {'label': 'Amber', 'icon': '🟡'}), ('new_area', {'name': 'New'})):
             code, reply = self.post('/api/change', {'world': 'North', 'base': None, 'op': op, **payload})
             self.assertEqual(code, 409, op)
-        self.put('worlds/North/markers.json', '{broken')
+        self.put('worlds/North/kinds.json', '{broken')
         (self.root / 'North' / '02 (b).json').unlink()
-        self.assertRegex(self.scene()['error'], r'^markers\.json: ')
-        (self.root / 'North' / 'markers.json').unlink()
+        self.assertRegex(self.scene()['error'], r'^kinds\.json: ')
+        (self.root / 'North' / 'kinds.json').unlink()
         self.assertEqual(self.scene().keys(), SCENE_KEYS)
 
     def test_unknown_worlds_and_paths(self):
@@ -190,7 +190,7 @@ class PageAndSceneTest(ServerCase):
 
     def test_every_answer_of_the_atlas_forbids_framing_and_caching(self):
         etag, base = self.scene()['etag'], self.scene()['revision']
-        change = json.dumps({'world': 'North', 'base': base, 'op': 'marker', 'marker': MARKER}).encode()
+        change = json.dumps({'world': 'North', 'base': base, 'op': 'new_area', 'name': 'Mine'}).encode()
         json_type = {'Content_Type': 'application/json'}
         answers = [
             (200, self.request('GET', '/')),
@@ -227,9 +227,6 @@ class ChangeTest(ServerCase):
         steps = [
             ('new_area', {'name': ' Юг '}, {'area': 'area_1'}),
             ('area', {'area': dataset(islands=[DRAWN_ISLAND], notes='kept')}, {}),
-            ('marker', {'marker': {**MARKER, 'note': 'kept'}}, {}),
-            ('marker', {'marker': {**MARKER, 'id': 'm_2'}}, {}),
-            ('delete_marker', {'id': 'm_2'}, {}),
             ('new_kind', {'label': ' Amber ', 'icon': '🟡'}, {'kind': 'custom_1'}),
             ('delete_area', {'id': 'area_1'}, {}),
             ('undo', {}, {}),
@@ -246,12 +243,12 @@ class ChangeTest(ServerCase):
             self.assertEqual(self.request('GET', '/api/scene?world=North', If_None_Match=reply['scene']['etag'])[0], 304, op)
             self.assertNotEqual(reply['scene']['revision'], before['revision'], op)
             history.append((reply['scene']['undo'], reply['scene']['redo']))
-        self.assertEqual(history, [(1, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (3, 0), (2, 1), (1, 2), (2, 1)])
+        self.assertEqual(history, [(1, 0), (2, 0), (2, 0), (3, 0), (2, 1), (1, 2), (2, 1)])
         shown = self.scene()
         self.assertEqual(shown['areas'], [dataset(islands=[DRAWN_ISLAND], notes='kept'),
                                           {'schema_version': 1, 'id': 'area_1', 'name': 'Юг', 'origin': [0, 0], 'bounds': [0, 0, 1, 1], 'islands': []}])
-        self.assertEqual((shown['markers'], shown['customKinds']), ([{**MARKER, 'note': 'kept'}], AMBER))
-        self.assertEqual(sorted(tree(self.root / 'North')), ['01.json', 'area_1.json', 'kinds.json', 'markers.json'])
+        self.assertEqual(shown['customKinds'], AMBER)
+        self.assertEqual(sorted(tree(self.root / 'North')), ['01.json', 'area_1.json', 'kinds.json'])
         self.assertEqual(self.shown_by_page('/?world=North')['scene'], shown)
         self.assertEqual(self.scene('South')['areas'], [])
 
@@ -263,11 +260,10 @@ class ChangeTest(ServerCase):
         seen = self.scene()
         self.assertEqual((seen['undo'], seen['redo']), (1, 1))
         changes = {'area': {'area': dataset(name='Mine')}, 'new_area': {'name': 'New'}, 'delete_area': {'id': 'd'},
-                   'marker': {'marker': MARKER}, 'delete_marker': {'id': 'm_1'}, 'new_kind': {'label': 'Guck', 'icon': '🟢'},
-                   'undo': {}, 'redo': {}}
+                   'new_kind': {'label': 'Guck', 'icon': '🟢'}, 'undo': {}, 'redo': {}}
         elsewhere = {
             'a dataset edited by hand': lambda: self.put('worlds/North/01.json', dataset(notes='by hand')),
-            'a marker saved by another page': lambda: self.assertEqual(self.change('marker', marker={**MARKER, 'label': 'Theirs'})[0], 200),
+            'a kind added by another page': lambda: self.assertEqual(self.change('new_kind', label='Theirs', icon='🟢')[0], 200),
             'an area saved by another page': lambda: self.assertEqual(self.change('area', area=dataset(name='Theirs'))[0], 200),
         }
         for what, happen in elsewhere.items():
@@ -279,7 +275,7 @@ class ChangeTest(ServerCase):
                     code, reply = self.post('/api/change', {'world': 'North', 'op': op, **payload, **stale})
                     self.assertEqual((code, reply.keys()), (409, {'error'}), (what, op, stale))
             self.assertEqual(tree(self.root), after, what)
-        self.assertEqual(self.change('marker', marker=MARKER)[0], 200)  # a page that looked again may save
+        self.assertEqual(self.change('area', area=dataset(name='Mine'))[0], 200)  # a page that looked again may save
 
     def test_racing_pages_cannot_both_save(self):
         racers = 12
@@ -296,32 +292,29 @@ class ChangeTest(ServerCase):
         self.assertEqual(sorted(code for code, _ in answers), [200] + [409] * (racers - 1))
         [winner] = [n for n, (code, _) in enumerate(answers) if code == 200]
         self.assertEqual(self.scene()['areas'], [dataset(name=f'writer {winner}')])
-        self.assertEqual(sorted(tree(self.root)), ['North/01.json', 'South/markers.json'])
+        self.assertEqual(sorted(tree(self.root)), ['North/01.json', 'South/kinds.json'])
 
     def test_a_document_keeps_every_field_it_was_sent_with(self):
         code, reply = self.change('area', area=RESERVED)
         self.assertEqual((code, reply['scene']['areas']), (200, [RESERVED]))
         self.assertEqual((self.root / 'North' / '01.json').read_text(encoding='utf-8'), json.dumps(RESERVED, ensure_ascii=False, indent=2) + '\n')
-        marker = {**MARKER, 'file': 'kinds.json', 'deleted': True, 'world': 'South', 'base': 'x', 'op': 'undo'}
-        self.assertEqual(self.change('marker', marker=marker)[1]['scene']['markers'], [marker])
-        self.assertEqual(sorted(tree(self.root)), ['North/01.json', 'North/markers.json', 'South/markers.json'])
-        self.assertEqual(self.scene('South')['markers'], [MARKER])
+        self.assertEqual(sorted(tree(self.root)), ['North/01.json', 'South/kinds.json'])
 
     def test_invalid_changes_are_refused_and_change_nothing(self):
         base = self.scene()['revision']
         before = tree(self.root)
-        code, reply = self.post('/api/change', {'world': 'Gone', 'base': base, 'op': 'marker', 'marker': MARKER})
+        code, reply = self.post('/api/change', {'world': 'Gone', 'base': base, 'op': 'area', 'area': dataset()})
         self.assertEqual((code, reply), (404, {'error': 'No such world: Gone'}))
         bad = [[], None, 5, 'North', [{'world': 'North'}], {}, {'base': base, 'op': 'undo'},
-               *({'world': 'North', 'base': base, 'op': op} for op in ('drop', '', None, 5, ['area'], 'create', 'rename', 'delete', 'markers')),
+               *({'world': 'North', 'base': base, 'op': op} for op in ('drop', '', None, 5, ['area'], 'create', 'rename', 'delete', 'markers', 'marker', 'delete_marker')),
                *({'world': 'North', 'base': base, 'op': 'area', **payload} for payload in (
                    {}, {'area': None}, {'area': []}, {'area': dataset(id='nobody')}, {'area': dataset(id='../South/markers')},
                    {'area': dataset(name='')}, {'area': dataset(islands='text')}, {'area': dataset(islands=[{'id': 'i'}])},
                    {'area': dataset(islands=[{**DRAWN_ISLAND, 'biome': 'lava'}])}, {'area': dataset(islands=[{**DRAWN_ISLAND, 'regions': ['text']}])},
-                   {'area': dataset(origin=[0, 1e999])}, {'id': 'd', 'deleted': True}, {'file': '01.json', 'area': {'id': 'd', 'deleted': True}})),
+                   {'area': dataset(origin=[0, 1e999])}, {'id': 'd', 'deleted': True}, {'file': '01.json', 'area': {'id': 'd', 'deleted': True}},
+                   {'area': dataset(), 'also': dataset()}, {'area': dataset(), 'also': dataset(id='nobody')})),
                *({'world': 'North', 'base': base, 'op': 'new_area', **payload} for payload in ({}, {'name': ''}, {'name': 'x' * 121}, {'name': 5})),
                *({'world': 'North', 'base': base, 'op': 'delete_area', **payload} for payload in ({}, {'id': '01.json'}, {'id': '../South'}, {'id': ['d']})),
-               *({'world': 'North', 'base': base, 'op': 'marker', **payload} for payload in ({}, {'markers': [MARKER]}, {'marker': [MARKER]}, {'marker': {**MARKER, 'kind': 'Not A Kind'}})),
                *({'world': 'North', 'base': base, 'op': 'new_kind', **payload} for payload in ({}, {'label': 'Amber'}, {'label': 'Amber', 'icon': 'x' * 9})),
                {'world': 'North', 'base': base, 'op': 'undo'}, {'world': 'North', 'base': base, 'op': 'redo'}]
         for body in bad:
@@ -334,7 +327,7 @@ class ChangeTest(ServerCase):
         self.put('worlds/North/zz.json', dataset(bounds=[0, 0, 0, 0]))
         base = self.server.worlds.get('North').stamp()[0]
         before = tree(self.root)
-        for op, payload in (('marker', {'marker': MARKER}), ('delete_marker', {'id': 'm_1'}), ('new_area', {'name': 'New'}),
+        for op, payload in (('new_kind', {'label': 'Amber', 'icon': '🟡'}), ('new_area', {'name': 'New'}),
                             ('area', {'area': dataset()}), ('undo', {})):
             code, reply = self.post('/api/change', {'world': 'North', 'base': base, 'op': op, **payload})
             self.assertEqual(code, 400, op)
@@ -342,7 +335,7 @@ class ChangeTest(ServerCase):
         self.assertEqual(tree(self.root), before)
 
     def test_post_rejects_requests_that_are_not_the_page_s_own(self):
-        good = json.dumps({'world': 'North', 'base': self.scene()['revision'], 'op': 'marker', 'marker': MARKER}).encode()
+        good = json.dumps({'world': 'North', 'base': self.scene()['revision'], 'op': 'area', 'area': dataset(name='Mine')}).encode()
         create = json.dumps({'op': 'create', 'name': 'East'}).encode()
         language = json.dumps({'language': 'ru'}).encode()
         before = tree(self.root)
@@ -385,11 +378,11 @@ class ChangeTest(ServerCase):
             for op, payload in (('area', {'area': dataset(name='Lost')}), ('new_area', {'name': 'Lost'})):
                 self.assertEqual(self.change(op, **payload), (500, {'error': 'disk full'}), op)
         with mock.patch('atlas.storage.os.replace', side_effect=OSError('busy')):
-            self.assertEqual(self.change('marker', marker=MARKER), (500, {'error': 'busy'}))
+            self.assertEqual(self.change('new_kind', label='Amber', icon='🟡'), (500, {'error': 'busy'}))
         self.assertEqual(tree(self.root), before)
         scene = self.scene()
         self.assertEqual((scene['undo'], scene['redo'], scene['areas']), (0, 0, [dataset()]))
-        self.assertEqual(self.change('marker', marker=MARKER)[0], 200)
+        self.assertEqual(self.change('new_kind', label='Amber', icon='🟡')[0], 200)
 
 
 class Round2Test(ServerCase):
@@ -475,7 +468,7 @@ class Round2Test(ServerCase):
     def test_a_lock_that_cannot_be_taken_is_a_server_error_that_names_no_path(self):
         (self.root / 'North' / LOCK_FILE).mkdir()
         before = tree(self.root)
-        for op, payload in (('area', {'area': dataset(name='Lost')}), ('marker', {'marker': MARKER}), ('new_area', {'name': 'Lost'})):
+        for op, payload in (('area', {'area': dataset(name='Lost')}), ('new_kind', {'label': 'Amber', 'icon': '🟡'}), ('new_area', {'name': 'Lost'})):
             code, _, text = self.request('POST', '/api/change', json.dumps({'world': 'North', 'base': self.scene()['revision'], 'op': op, **payload}).encode(),
                                          Content_Type='application/json')
             self.assertEqual(code, 500, op)
@@ -522,10 +515,10 @@ class LanguageTest(ServerCase):
             text, config = self.page(**({} if accept is None else {'Accept_Language': accept}))
             said = words(language)
             self.assertIn(f'<html lang="{language}" data-theme="light">', text, accept)
-            self.assertIn(f'<button id="fit">{said["tools.fit"]}</button>', text, accept)
+            self.assertIn(f'<button id="draw" aria-expanded="false">{said["tools.draw"]}</button>', text, accept)
             self.assertIn(f'<span>{said["biome.meadows"]}</span>', config['scene']['legend'], accept)
             self.assertEqual((config['language'], config['texts']), (language, said), accept)
-        self.assertNotEqual(ru['tools.fit'], words('en')['tools.fit'])
+        self.assertNotEqual(ru['tools.draw'], words('en')['tools.draw'])
         scene = self.get('/api/scene?world=North', Accept_Language=RU)[1]
         self.assertIn(f'<span>{ru["biome.meadows"]}</span>', scene['legend'])
         self.assertFalse((self.root / '.settings.json').exists())  # what the browser asks for is not noted
@@ -640,7 +633,7 @@ class WorldsApiTest(ServerCase):
         self.assertEqual(self.worlds('delete', 'south'), (200, {'world': 'Мир (2)'}))
         self.assertEqual(self.scene('Мир (2)')['worlds'], ['Мир (2)'])
         trashed = sorted(tree(self.root / '.deleted').items())
-        self.assertEqual([re.sub(r' \d{4}-\d\d-\d\d \d{6}/', '/', name) for name, _ in trashed], ['Far North/01.json', 'South/markers.json'])
+        self.assertEqual([re.sub(r' \d{4}-\d\d-\d\d \d{6}/', '/', name) for name, _ in trashed], ['Far North/01.json', 'South/kinds.json'])
         self.assertEqual(trashed[0][1], north['01.json'])
         self.assertEqual(self.shown_by_page('/')['scene']['world'], 'Мир (2)')
 
@@ -676,7 +669,7 @@ class WorldsApiTest(ServerCase):
                 ('/api/worlds', {'op': 'rename', 'name': bad, 'to': 'East'}),
                 ('/api/worlds', {'op': 'delete', 'name': bad}),
                 ('/api/change', {'world': bad, 'base': base, 'op': 'new_area', 'name': 'New'}),
-                ('/api/change', {'world': bad, 'base': base, 'op': 'marker', 'marker': MARKER}),
+                ('/api/change', {'world': bad, 'base': base, 'op': 'area', 'area': dataset()}),
                 ('/api/change', {'world': bad, 'base': base, 'op': 'delete_area', 'id': 'd'}),
             ]
             for path, body in requests:
@@ -735,7 +728,7 @@ class ServeTest(TempDirCase):
 
     def test_own_window_decides_how_long_the_server_lives(self):
         root, seen = self.tmp / 'new' / 'worlds', []
-        self.put('new/worlds/South/markers.json', markers_doc(MARKER))
+        self.put('new/worlds/South/kinds.json', kinds_doc())
         self.put('new/worlds/North/01.json', dataset())
 
         def window(url):

@@ -58,19 +58,6 @@
     window.fetch = (url, options) => (options?.method === 'POST' ? answer() : realFetch(url, options));
   };
   const networkDown = () => failPosts(() => Promise.reject(Error('network down')));
-  // The next change of this op the page sends, after `skip` of them, waits until the returned function is called.
-  const holdPost = (op, skip = 0) => {
-    let release;
-    const gate = new Promise((resolve) => { release = resolve; });
-    window.fetch = async (url, options) => {
-      if (options?.method === 'POST' && JSON.parse(options.body).op === op && skip-- === 0) {
-        window.fetch = realFetch;
-        await gate;
-      }
-      return realFetch(url, options);
-    };
-    return release;
-  };
   // Another page showing the same world: it asks for the scene and changes the world against it.
   const elsewhere = async (op, make = () => ({})) => {
     const now = await (await realFetch('/api/scene?world=' + encodeURIComponent(scene.world))).json();
@@ -95,10 +82,9 @@
     realFetch(`/file/${encodeURIComponent(scene.world)}/${file}`, { method: 'PUT', body: content });
 
   const form = $('#markerForm');
-  const userMarker = (id) => markerLayer.querySelector(`[data-id="${id}"]`);
+  const pin = (id) => $(`#markers [data-marker="${id}"]`);
   const filterBox = (kind) => $(`#filterList input[data-kind="${kind}"]`);
   const shown = (el) => el.style.display === '';
-  const labels = () => personal.map((m) => m.label).join('|');
   const center = (el) => {
     const rect = el.getBoundingClientRect();
     return [rect.left + rect.width / 2, rect.top + rect.height / 2];
@@ -110,44 +96,38 @@
     form.requestSubmit();
     return settled();
   };
-  const editMarker = (id, label) => {
-    mouse('contextmenu', userMarker(id));
-    nameInput.value = label;
-    form.requestSubmit();
-  };
   const saveMessage = () => $('#saveMessage').textContent;
-  const savedOk = () => !sync.failed && !$('#saveState').classList.contains('error') && $('#retrySave').hidden
-    && (!live || !sync.pending.length) && !leaving()
-    && saveMessage() === (live ? 'Markers saved' : 'Markers saved in the browser (HTML)');
-  const savedFailed = (text) => sync.failed && $('#saveState').classList.contains('error')
-    && !$('#retrySave').hidden && saveMessage().startsWith('Not saved: ') && saveMessage().includes(text);
+  const saveFailed = (text) => !$('#saveState').hidden && $('#saveState').classList.contains('error') && saveMessage() === text;
+  const ON_ISLAND = 'Markers go on islands: double-click an island, or drop the marker on one.';
+  const toldOnIsland = () => !$('#saveState').hidden && !$('#saveState').classList.contains('error') && saveMessage() === ON_ISLAND;
 
   function checkInitialState() {
-    const first = userMarker('m_a');
-    check('initial status', $('#status').textContent === '100% · markers: 1');
+    const portal = pin('m_a');
+    check('initial status counts every marker on the map', $('#status').textContent === `100% · markers: ${home ? 4 : 3}`);
     check('the title names the world', $('#worldTitle').textContent === 'Midgard · islands: 1' && $('#problem').hidden);
     check('initial view fits map', near(view.scale, fitScale()) && near(view.cx, extent[0] + extent[2] / 2)
       && near(view.cy, extent[1] + extent[3] / 2));
     check('water covers viewport', $('#water').getAttribute('width') === String(viewportSize()[0] / view.scale)
       && $('#waterBase').getAttribute('x') === map.getAttribute('viewBox').split(' ')[0]);
-    check('saved marker drawn', markerLayer.children.length === 1
-      && first.getAttribute('transform') === `translate(150 100) scale(${1 / clamp(view.scale, 0.5, 3)})`);
-    check('done marker is dimmed and crossed', first.querySelector('g').getAttribute('opacity') === '0.55'
-      && first.querySelectorAll('path').length === 1);
-    check('marker tooltip', first.querySelector('title').textContent === 'Portal A · Portal');
-    check('kind options: the catalog in groups, plus "New kind…" where it can be saved',
-      kindInput.options.length === Object.keys(kinds).length + (live ? 1 : 0) && kindInput.options[0].textContent === '🏠 Base'
+    check('a completed marker is dimmed, crossed out and struck through', portal.classList.contains('done')
+      && portal.getAttribute('opacity') === '.55' && portal.querySelector('text').getAttribute('text-decoration') === 'line-through'
+      && portal.innerHTML.includes('stroke: var(--danger)') && document.querySelectorAll('#markers .done').length === 1);
+    check('marker tooltip', portal.querySelector('title').textContent === 'Portal A');
+    check('kind options: the catalog in groups, plus "New kind…"',
+      kindInput.options.length === Object.keys(kinds).length + 1 && kindInput.options[0].textContent === '🏠 Base'
       && kindInput.querySelector('optgroup').label === 'Places' && Object.keys(kinds).length > 50
-      && (kindInput.options[kindInput.options.length - 1].value === '') === live);
+      && kindInput.options[kindInput.options.length - 1].value === '');
+    check('markers look clickable only where they can be changed', map.classList.contains('live') === live);
     check('filters list only the kinds on the map', [...document.querySelectorAll('#filterList input:checked')]
       .map((box) => box.dataset.kind).join() === (home ? 'home,' : '') + 'portal,spawn,resource');
     check('an unknown kind is a plain pin', kindOf('zzz').join() === 'zzz,📍' && usedKinds(['zzz', 'spawn', 'zzz']).join() === 'spawn,zzz');
     check('home button availability', $('#home').disabled === !home);
-    check('drawing and worlds need the server', $('#draw').hidden === !live && $('#worlds').hidden === !live);
+    check('drawing, worlds and settings need the server', $('#draw').hidden === !live && $('#worlds').hidden === !live
+      && $('#settings').hidden === !live);
     check('texts typed into the page are as long as the server takes', nameInput.maxLength === limits.text
       && $('#drawName').maxLength === limits.text && $('#kindLabel').maxLength === limits.kindName
       && $('#kindIcon').maxLength === limits.kindIcon && limits.text > 0 && limits.kindName > 0 && limits.kindIcon > 0);
-    check('nothing to save yet', !sync.failed && !leaving() && (!live || ($('#saveState').hidden && !sync.pending.length)));
+    check('nothing to save yet', !sync.changing && !leaving() && $('#saveState').hidden);
   }
 
   function checkZoomAndKeys() {
@@ -163,10 +143,8 @@
 
     for (let i = 0; i < 40; i++) zoom(0.5);
     check('minimum scale', near(view.scale, fitScale() / 8));
-    check('markers grow no further when zoomed out', userMarker('m_a').getAttribute('transform').endsWith('scale(2)'));
     for (let i = 0; i < 40; i++) zoom(2);
     check('maximum scale', near(view.scale, Math.max(fitScale() * 60, 4)));
-    check('markers shrink no further when zoomed in', userMarker('m_a').getAttribute('transform').endsWith(`scale(${1 / 3})`));
 
     key('0');
     check('key 0 fits', near(view.scale, fitScale()) && near(view.cx, extent[0] + extent[2] / 2));
@@ -254,215 +232,28 @@
       && view.panel === null);
 
     filterBox('portal').click();
-    check('kind filter hides own markers', !shown(userMarker('m_a')) && shown(spawn));
+    check('kind filter hides markers of that kind', !shown(pin('m_a')) && shown(spawn));
     filterBox('portal').click();
-    check('kind filter shows them again', shown(userMarker('m_a')));
+    check('kind filter shows them again', shown(pin('m_a')));
     filterBox('spawn').click();
-    check('spawn filter hides dataset stones only', !shown(spawn) && shown(other) && shown(userMarker('m_a')));
+    check('spawn filter hides the stones only', !shown(spawn) && shown(other) && shown(pin('m_a')));
     filterBox('spawn').click();
     check('spawn filter off', shown(spawn));
     $('#hideDone').click();
-    check('hide-done hides finished markers only', !shown(userMarker('m_a')) && shown(spawn));
+    check('hide-done hides finished markers only', !shown(pin('m_a')) && shown(spawn));
     $('#hideDone').click();
-    check('hide-done off', shown(userMarker('m_a')));
+    check('hide-done off', shown(pin('m_a')));
   }
 
-  async function checkCreateEditDelete() {
-    mouse('dblclick', $('#markers .marker'));
-    check('double click on a dataset marker adds nothing', !dialog.open);
-
-    mouse('dblclick', map, 300, 200);
-    const position = toWorld({ clientX: 300, clientY: 200 });
-    check('double click opens empty editor', dialog.open && $('#dialogTitle').textContent === 'New marker'
-      && $('#deleteMarker').hidden && kindInput.value === 'poi' && nameInput.value === '' && !doneInput.checked);
-    check('editor shows position',
-      $('#dialogPosition').textContent === 'Atlas coordinates: ' + position.map((v) => v.toFixed(1)).join(', '));
-    mouse('dblclick', map, 10, 10);
-    check('editor does not reopen while open', editor.position[0] === position[0]);
-    $('#deleteMarker').click();
-    check('nothing to delete for a new marker', dialog.open && personal.length === 1);
-
-    kindInput.value = 'home';
-    fire(kindInput, new Event('change'));
-    check('placeholder follows kind', nameInput.placeholder === 'Base');
-    nameInput.value = '   ';
-    form.requestSubmit();
-    check('blank name is rejected', dialog.open && personal.length === 1 && nameInput.validationMessage === 'Enter a label');
-    nameInput.value = ' Base ';
-    fire(nameInput, new Event('input'));
-    check('typing clears the error', nameInput.validationMessage === '');
-    await submit(' Base ');
-    const base = personal[1];
-    check('marker created', !dialog.open && personal.length === 2 && markerLayer.children.length === 2
-      && /^m_[A-Za-z0-9_-]{1,78}$/.test(base.id) && base.label === 'Base' && base.kind === 'home'
-      && base.done === false && base.position[0] === position[0] && base.position[1] === position[1]);
-    check('creation saved', savedOk());
-    check('status counts markers', $('#status').textContent.endsWith('markers: 2'));
-
-    // "+ Marker" mode: a click on the map places a marker, a drag does not.
-    filters.hiddenKinds.add('poi');
-    addButton.click();
-    check('placing mode on', placing && map.classList.contains('placing')
-      && addButton.textContent === 'Pick a spot…' && addButton.getAttribute('aria-pressed') === 'true');
-    key('Escape');
-    check('Escape leaves placing mode', !placing && !map.classList.contains('placing')
-      && addButton.textContent === '+ Marker' && addButton.getAttribute('aria-pressed') === 'false');
-    addButton.click();
-    pointer('pointerdown', map, 500, 300);
-    pointer('pointermove', map, 540, 300);
-    pointer('pointerup', map, 540, 300);
-    check('dragging while placing only pans', !dialog.open && placing);
-    pointer('pointerdown', map, 500, 300);
-    pointer('pointermove', map, 502, 301);
-    pointer('pointerup', map, 502, 301);
-    check('click while placing opens editor', dialog.open && !placing && editor.id === null
-      && editor.position[0] === toWorld({ clientX: 502, clientY: 301 })[0]);
-    await submit('Point');
-    const point = personal[2];
-    check('new marker of a hidden kind is shown', point.kind === 'poi' && filterBox('poi').checked && shown(userMarker(point.id)));
-
-    check('context menu on own marker is replaced', !mouse('contextmenu', userMarker(base.id)));
-    check('editor opens filled', dialog.open && $('#dialogTitle').textContent === 'Edit marker'
-      && !$('#deleteMarker').hidden && nameInput.value === 'Base' && kindInput.value === 'home' && editor.id === base.id);
-    await submit('Base 2', 'outpost', true);
-    const edited = personal[1];
-    check('marker edited in place', personal.length === 3 && edited.id === base.id && edited.label === 'Base 2'
-      && edited.kind === 'outpost' && edited.done === true && edited.position[0] === base.position[0]);
-    check('edited marker redrawn', userMarker(base.id).dataset.kind === 'outpost'
-      && userMarker(base.id).querySelectorAll('path').length === 1
-      && userMarker(base.id).querySelectorAll('text')[1].getAttribute('text-decoration') === 'line-through'
-      && userMarker(base.id).querySelectorAll('text')[1].textContent === 'Base 2');
-    check('edit saved', savedOk());
-    check('context menu elsewhere is untouched', mouse('contextmenu', map) && !dialog.open);
-
-    mouse('contextmenu', userMarker(point.id));
-    $('#cancelMarker').click();
-    check('cancel closes editor', !dialog.open && personal.length === 3);
-    mouse('contextmenu', userMarker(point.id));
-    window.confirm = () => false;
-    $('#deleteMarker').click();
-    check('delete needs confirmation', dialog.open && personal.length === 3);
-    window.confirm = () => true;
-    $('#deleteMarker').click();
-    await settled();
-    check('marker deleted', !dialog.open && personal.length === 2 && !userMarker(point.id)
-      && markerLayer.children.length === 2 && $('#status').textContent.endsWith('markers: 2'));
-    check('deletion saved', savedOk());
-  }
-
-  async function checkMarkerPointer() {
-    let [x, y] = center(userMarker('m_a'));
-    pointer('pointerdown', userMarker('m_a'), x, y);
-    pointer('pointerup', map, x, y);
-    check('click on own marker opens editor', dialog.open && editor.id === 'm_a' && doneInput.checked);
-    await submit('Portal A');
-    check('what a hand-written marker holds beyond the editor survives an edit', markerById('m_a').note === 'kept'
-      && savedOk() && (!live || scene.markers[0].note === 'kept'));
-
-    pointer('pointerdown', userMarker('m_a'), x, y);
-    pointer('pointercancel', map, x, y);
-    check('cancelled press opens nothing', !dialog.open && pointers.size === 0);
-
-    const from = [...markerById('m_a').position];
-    const cx = view.cx;
-    pointer('pointerdown', userMarker('m_a'), x, y);
-    pointer('pointermove', map, x + 3, y);
-    check('tiny move is not a drag', markerById('m_a').position[0] === from[0]);
-    pointer('pointermove', map, x + 40, y + 30);
-    const to = markerById('m_a').position;
-    check('marker follows pointer', near(to[0], from[0] + 40 / view.scale, 0.03) && near(to[1], from[1] + 30 / view.scale, 0.03));
-    check('map stays while marker moves', view.cx === cx);
-    check('marker redrawn at new place', userMarker('m_a').getAttribute('transform').startsWith(`translate(${to[0]} ${to[1]})`));
-    if (live) {
-      // The answer to some other change arrives while the marker is in the hand.
-      applyScene(structuredClone(scene));
-      check('a scene arriving under a drag leaves the marker in the hand', markerById('m_a') === gesture.marker
-        && at(markerById('m_a').position, to) && personal.length === scene.markers.length);
-    }
-    const made = live && countFetches();
-    pointer('pointerup', map, x + 40, y + 30);
-    if (live) {
-      check('a dropped marker is being saved, and the page asks not to leave meanwhile', sync.pending.length === 1
-        && sync.changing === 1 && leaving());
-    }
-    await settled();
-    check('move saved without editor', !dialog.open && savedOk() && (!live || made.post === 1));
-
-    // A second finger turns a marker drag into a pinch: the marker stays put.
-    [x, y] = center(userMarker('m_a'));
-    const held = [...markerById('m_a').position];
-    const touch = (id) => ({ pointerType: 'touch', pointerId: id });
-    pointer('pointerdown', userMarker('m_a'), x, y, touch(21));
-    pointer('pointerdown', map, x + 100, y, touch(22));
-    pointer('pointermove', map, x + 60, y + 60, touch(21));
-    pointer('pointerup', map, x + 60, y + 60, touch(21));
-    pointer('pointerup', map, x + 100, y, touch(22));
-    check('second finger cancels marker drag', markerById('m_a').position[0] === held[0]
-      && markerById('m_a').position[1] === held[1] && !dialog.open && pointers.size === 0
-      && (!live || (!sync.pending.length && made.post === 1)));
-    if (live) window.fetch = realFetch;
-    fit();
-  }
-
-  async function checkVisibility() {
+  function checkVisibility() {
     $('#toggle').click();
-    check('toggle hides both marker layers', !shown($('#markers')) && !shown(markerLayer)
-      && $('#status').textContent.endsWith('markers hidden') && $('#toggle').getAttribute('aria-pressed') === 'true');
-    addButton.click();
-    check('placing shows markers again', view.visible && placing && shown(markerLayer));
-    key('Escape');
+    check('toggle hides the markers', !shown($('#markers')) && $('#status').textContent.endsWith('markers hidden')
+      && !$('#toggle').checked);
     $('#toggle').click();
-    mouse('dblclick', map, 700, 500);
-    await submit('Hidden', 'danger');
-    check('saving a marker shows markers', view.visible && shown($('#markers')) && personal.length === 3
-      && $('#toggle').getAttribute('aria-pressed') === 'false');
+    check('toggle shows them again', shown($('#markers')) && $('#toggle').checked && /markers: \d+$/.test($('#status').textContent));
   }
 
-  async function checkSaveFailures() {
-    const [, base, hidden] = personal;
-    const letGo = holdPost('marker', 1);
-    editMarker(base.id, 'Base 2');
-    editMarker(hidden.id, 'Hidden');
-    check('a second change waits for the first', sync.pending.length === 2 && sync.waiting >= 2 && saveMessage() === 'Saving…');
-    await until(() => sync.pending.length === 1);
-    check('markers are not called saved while a change of them is still on its way', saveMessage() === 'Saving…'
-      && sync.pending[0].marker.id === hidden.id && leaving());
-    letGo();
-    await settled();
-    check('both changes are saved one after another, neither refused', savedOk());
-
-    failPosts(async () => new Response(JSON.stringify({ error: 'Marker label must be 1 to 120 characters' }), { status: 400 }));
-    editMarker(base.id, 'Base X');
-    await settled();
-    check('a change the atlas refuses as invalid is dropped, said so, and not offered again',
-      saveMessage() === 'Not saved: Marker label must be 1 to 120 characters' && $('#saveState').classList.contains('error')
-      && $('#retrySave').hidden && !sync.failed && !sync.pending.length && labels() === 'Portal A|Base 2|Hidden' && !leaving());
-    failPosts(async () => new Response('nope', { status: 503 }));
-    editMarker(hidden.id, 'Hidden 2');
-    await settled();
-    check('a change that did not get through is shown with a retry, with the HTTP status, and stays as changed',
-      savedFailed('HTTP 503') && labels() === 'Portal A|Base 2|Hidden 2' && sync.pending.length === 1 && leaving());
-    let calls = 0;
-    failPosts(() => {
-      calls++;
-      return Promise.reject(Error('network down'));
-    });
-    $('#retrySave').click();
-    await settled();
-    check('a save that did not arrive is shown with a retry', savedFailed('network down') && calls === 1 && leaving());
-
-    await elsewhere('marker', () => ({ marker: { id: 'm_else', kind: 'poi', label: 'Elsewhere', position: [400, 300], done: false } }));
-    focusWindow();
-    await until(() => userMarker('m_else'));
-    check('markers added elsewhere arrive while a change that failed waits; that change stays on the page',
-      labels() === 'Portal A|Base 2|Hidden 2|Elsewhere' && savedFailed('network down') && sync.pending.length === 1 && calls === 1);
-
-    const made = countFetches();
-    $('#retrySave').click();
-    await settled();
-    check('retry saves', savedOk() && made.post === 1 && labels() === 'Portal A|Base 2|Hidden 2|Elsewhere'
-      && scene.markers.map((m) => m.label).join('|') === labels());
-
+  async function checkOffline() {
     const said = [];
     const observer = new MutationObserver(() => said.push([saveMessage(), $('#saveState').classList.contains('error')]));
     observer.observe($('#saveMessage'), { childList: true });
@@ -479,11 +270,13 @@
       ['The atlas is not answering: changes cannot be saved now', true], ['The atlas answers again', false]]));
   }
 
+  // A kind of the player's own, made in the marker editor, on the first island of the area drawn.
   async function checkNewKind() {
-    mouse('dblclick', map, 300, 300);
+    mouse('dblclick', map, ...toScreen([230, 130]));
     kindInput.value = '';
     fire(kindInput, new Event('change'));
-    check('"New kind…" asks for a name and an icon', !$('#newKind').hidden && $('#kindLabel').required && $('#kindIcon').required);
+    check('"New kind…" asks for a name and an icon', dialog.open && !$('#newKind').hidden && $('#kindLabel').required
+      && $('#kindIcon').required);
     nameInput.value = 'Amber vein';
     form.requestSubmit();
     check('a new kind needs both fields', dialog.open && !customKinds.custom_1);
@@ -496,57 +289,60 @@
       && $('#dialogError').textContent === 'Not saved: network down' && $('#kindLabel').validationMessage === ''
       && !editor.busy);
     window.fetch = realFetch;
-    const before = personal.length;
+    const before = drawn()[0].markers?.length ?? 0;
     form.requestSubmit();
     form.requestSubmit();
     await until(() => !dialog.open);
     await settled();
-    const marker = personal[personal.length - 1];
+    const marker = drawn()[0].markers.at(-1);
     check('Save works again after a failure, and a second Enter while the kind is being saved adds nothing',
-      personal.length === before + 1 && Object.keys(customKinds).join() === 'custom_1' && !editor.busy
+      drawn()[0].markers.length === before + 1 && Object.keys(customKinds).join() === 'custom_1' && !editor.busy
       && $('#dialogError').textContent === '');
     check('a kind named like a built-in property is just an unknown kind', kindOf('constructor').join() === 'constructor,📍'
       && kindOf('__proto__')[1] === '📍');
     check('the new kind is saved and used at once', !dialog.open && customKinds.custom_1.join() === 'Amber,🟡'
-      && marker.kind === 'custom_1' && marker.label === 'Amber vein' && savedOk()
-      && userMarker(marker.id).querySelector('title').textContent === 'Amber vein · Amber'
-      && kindInput.querySelector('optgroup[label="Your own"] option').textContent === '🟡 Amber'
-      && filterBox('custom_1').checked && $('#markerLegend').textContent.includes('Amber'));
-    openEditor(marker);
+      && marker.kind === 'custom_1' && marker.label === 'Amber vein' && pin(marker.id).querySelector('title').textContent === 'Amber vein'
+      && pin(marker.id).textContent.includes('🟡') && kindInput.querySelector('optgroup[label="Your own"] option').textContent === '🟡 Amber'
+      && filterBox('custom_1').checked && $('#mapLegend').textContent.includes('Amber'));
+    click([230, 130], pin(marker.id));
     check('the editor shows the kind of the marker', kindInput.value === 'custom_1' && $('#newKind').hidden
       && !$('#kindLabel').required);
     window.confirm = () => true;
     $('#deleteMarker').click();
     await settled();
-    check('the kind stays after its last marker is gone', !filterBox('custom_1') && !!kinds.custom_1 && personal.length === before);
-    const ghost = { id: 'ghost', kind: 'zzz', label: 'Old', position: [0, 0] };
-    openEditor(ghost);
+    check('the kind stays after its last marker is gone', !filterBox('custom_1') && !!kinds.custom_1
+      && drawn()[0].markers.length === before);
+    const ghost = { areaId: 'area_1', islandId: drawn()[0].id, marker: { id: 'ghost', kind: 'zzz', label: 'Old', position: [0, 0] } };
+    openEditor(ghost, [0, 0]);
     check('a marker of an unknown kind keeps it in the editor', kindInput.value === 'zzz');
     nameInput.value = ' ';
     form.requestSubmit();
     $('#cancelMarker').click();
-    openEditor(ghost);
+    openEditor(ghost, [0, 0]);
     check('old complaints do not block the next marker', nameInput.validationMessage === ''
       && kindInput.querySelectorAll('option[value="zzz"]').length === 1);
     $('#cancelMarker').click();
   }
 
-  // The exported page: `calls` counts the requests it made, and it must have made none.
-  async function checkStandalone(calls) {
-    const stored = JSON.parse(localStorage.getItem(EXPORT_KEY + scene.world));
-    const told = stored.map((entry) => (entry.op === 'marker' ? entry.marker.label : '-' + entry.id)).join('|');
-    check('the browser keeps the last change of each marker, under the name of the world',
-      /^Portal A\|-m_gone\|-m_file\|Base 2\|-m_[\w-]+\|Hidden$/.test(told) && labels() === 'Portal A|Base 2|Hidden'
-      && stored[3].marker.kind === 'outpost' && stored[3].marker.done === true && stored[0].marker.note === 'kept');
-    const realSet = Storage.prototype.setItem;
-    Storage.prototype.setItem = () => { throw Error('storage full'); };
-    editMarker('m_a', 'Portal A');
-    check('a browser that will not keep the changes is not passed over in silence', saveMessage() === 'Not saved: storage full'
-      && $('#saveState').classList.contains('error') && $('#retrySave').hidden);
-    Storage.prototype.setItem = realSet;
-    editMarker('m_a', 'Portal A');
-    check('and the next save says it went through', savedOk());
-    check('the standalone page has no datasets to edit', areas.length === 0 && $('#drawPanel').hidden && $('#worldPanel').hidden);
+  // The exported page only shows the map: `calls` counts the requests it made, and it must have made none.
+  async function checkViewOnly(calls) {
+    const portal = pin('m_a');
+    mouse('dblclick', map, ...toScreen([17, 23]));
+    check('a double click on an island adds no marker here, and says nothing', !dialog.open && $('#saveState').hidden);
+    const [x, y] = center(portal);
+    pointer('pointerdown', portal, x, y);
+    pointer('pointerup', map, x, y);
+    check('a click on a marker opens nothing', !dialog.open && pointers.size === 0);
+    check('nor does a right click', mouse('contextmenu', portal) && !dialog.open);
+    const cx = view.cx;
+    pointer('pointerdown', portal, x, y);
+    pointer('pointermove', map, x + 40, y + 30);
+    pointer('pointerup', map, x + 40, y + 30);
+    check('dragging a marker pans the map and leaves the marker where it is', near(view.cx, cx - 40 / view.scale)
+      && !portal.getAttribute('transform') && !dialog.open);
+    check('the standalone page has no datasets, no editing, and keeps nothing in the browser', areas.length === 0
+      && $('#draw').hidden && $('#drawPanel').hidden && localStorage.length === 0 && !leaving()
+      && $('#help').textContent === texts['help.view']);
     focusWindow();
     await sleep(POLL_MS + 50);
     check('the standalone page asks no server for anything', calls() === 0);
@@ -592,7 +388,13 @@
   const tool = (name) => $(`#drawPanel [data-tool="${name}"]`);
   const pick = (name) => draw.tool === name || tool(name).click();
   const count = () => draw.draft.points.length;
-  const at = (p, q) => near(p[0], q[0], 0.02) && near(p[1], q[1], 0.02);
+  const at = (p, q, eps = 0.02) => near(p[0], q[0], eps) && near(p[1], q[1], eps);
+  // A double click lands on whole pixels: returns the point of the world it lands on.
+  const dblclickAt = (world) => {
+    const [x, y] = toScreen(world).map(Math.round);
+    mouse('dblclick', map, x, y);
+    return toWorld({ clientX: x, clientY: y });
+  };
   const hint = () => $('#drawHint').textContent;
   const refused = () => $('#drawHint').classList.contains('error');
 
@@ -682,21 +484,7 @@
     [A, B, C].forEach((p) => click(p));
     $('#drawName').value = 'Reef';
     $('#drawBiome').value = 'swamp';
-
-    // A marker changed while the new area is on its way to the server.
-    const letGo = holdPost('marker');
-    window.prompt = () => ' North Isles ';
-    $('#areaNew').click();
-    changeMarker({ op: 'marker', marker: { ...markerById('m_a'), position: [160, 110] } });
-    await until(() => areas.length === 2 && draw.area === 'area_1');
-    check('a marker changed while a map change is on its way outlives the reply to it, and is not yet called saved',
-      at(markerById('m_a').position, [160, 110]) && sync.pending.length === 1 && saveMessage() === 'Saving…'
-      && !at(scene.markers[0].position, [160, 110]));
-    letGo();
-    await settled();
-    check('then the marker is saved', !sync.pending.length && saveMessage() === 'Markers saved'
-      && at(scene.markers[0].position, [160, 110]) && at(markerById('m_a').position, [160, 110]));
-
+    await pickNewArea(' North Isles ');
     check('a new area is saved at once, numbered and selected', areas.length === 2 && areas[1].id === 'area_1'
       && areas[1].name === 'North Isles' && areas[1].islands.length === 0 && $('#drawArea').value === 'area_1'
       && areaNames() === 'd|North Isles' && scene.undo === 1 && scene.redo === 0);
@@ -762,7 +550,7 @@
       && !near(view.scale, fitScale(), 0.01));
     check('hidden kinds and "Hide completed" stay over a save', !filterBox('spawn').checked && $('#hideDone').checked
       && !shown($('#markers .marker[data-kind="spawn"]')) && shown($('#markers .marker[data-kind="home"]'))
-      && !shown(userMarker('m_a')) && filters.hiddenKinds.has('spawn'));
+      && !shown(pin('m_a')) && filters.hiddenKinds.has('spawn'));
     filterBox('spawn').click();
     $('#hideDone').click();
     fit();
@@ -824,8 +612,8 @@
     check('the edited region is saved', drawn()[0].regions.length === 1 && region.biome === 'swamp' && region.points.length === 5
       && !('peaks' in region) && $(DRAWN + ' [data-region="0"]').innerHTML.includes('pat-swamp'));
     check('the edit tool stays, ready for the next shape', draw.tool === 'edit' && draw.draft === null);
-    check('hidden markers stay hidden over a save', !view.visible && !shown($('#markers')) && !shown(markerLayer)
-      && $('#status').textContent.endsWith('markers hidden') && $('#toggle').getAttribute('aria-pressed') === 'true');
+    check('hidden markers stay hidden over a save', !view.visible && !shown($('#markers'))
+      && $('#status').textContent.endsWith('markers hidden') && !$('#toggle').checked);
     $('#toggle').click();
   }
 
@@ -874,7 +662,8 @@
     check('the region is erased, the island stays', drawn().length === 1 && drawn()[0].regions.length === 0
       && !$(DRAWN + ' [data-region]') && draw.tool === 'erase');
 
-    window.confirm = (text) => text === 'Delete this island with everything on it?';
+    // An island without a name is called by its id.
+    window.confirm = (text) => text === `Delete the island "${drawn()[0].id}"? Its regions and markers (0) will be deleted with it.`;
     click([205, 195], $(DRAWN + ' > path'));
     await settled();
     check('the island is erased, its area stays', drawn().length === 0 && !$(DRAWN) && areas.length === 2
@@ -932,7 +721,8 @@
       return false;
     };
     $('#areaDelete').click();
-    check('deleting an area asks first', asked === 'Delete the area "North Isles" with everything in it?' && areas.length === 3
+    check('deleting an area asks first, saying what goes with it',
+      asked === 'Delete the area "North Isles"? Its islands (1) and markers (0) will be deleted with it.' && areas.length === 3
       && !sync.changing);
     window.confirm = () => true;
     const before = JSON.stringify(areaById('area_1'));
@@ -983,7 +773,7 @@
       && !$('#drawPanel').hidden);
 
     check('the legend shows the marker icons', $('#legend').textContent.includes('Sacrificial Stones')
-      && $('#markerLegend').textContent.includes('Portal'));
+      && $('#mapLegend').textContent.includes('Portal'));
     const [island] = areas[0].islands;
     check('a hand-written island has no points yet', areas[0].id === 'd' && !island.points);
     tool('edit').click();
@@ -996,56 +786,84 @@
     const [saved] = areas[0].islands;
     check('a hand-written island is saved in its own coordinates, with everything on it', saved.points.length === 8
       && inside(saved.points, 0, 0) && saved.name === 'Island <1>' && saved.lore === 'kept too'
-      && saved.markers.length === 3 && saved.regions.length === 2 && saved.regions[0].peaks.length === 1
-      && document.querySelectorAll('#markers .marker').length === 3 && areas[0].outside === true && scene.undo === 1);
+      && saved.markers.length === 4 && saved.regions.length === 2 && saved.regions[0].peaks.length === 1
+      && document.querySelectorAll('#markers .marker').length === 4 && areas[0].outside === true && scene.undo === 1);
   }
 
-  async function mapMarkers() {
+  // ---------- Markers (served page only): each is on an island, with no tool needed ----------
+
+  async function markersOnIslands() {
     const marker = () => drawn()[0].markers[0];
     const dragMapMarker = (from, to) => {
       press(from, $(MAP_MARKER));
       pointer('pointermove', map, ...toScreen(to));
       release(to);
     };
+    key('Escape');
+    check('markers are changed with no tool in hand, the panel still open', draw.tool === null && view.panel === 'draw');
     $('#toggle').click();
-    tool('marker').click();
-    check('marker tool shows the markers', draw.tool === 'marker' && draw.draft === null && view.visible
-      && hint().startsWith('Click an island to place a map marker'));
-    click([10, 400]);
-    check('a map marker needs an island', !dialog.open);
-    click([250, 150], $(DRAWN + ' > path'));
-    check('a click on an island opens the map marker editor', dialog.open && $('#dialogTitle').textContent === 'New map marker'
-      && $('#markerDoneRow').hidden && $('#deleteMarker').hidden && $('#newKind').hidden
-      && at(editor.position, [250, 150]));
+    filterBox('spawn').click();
+    const undone = scene.undo;
+    mouse('dblclick', map, ...toScreen([10, 400]));
+    check('a double click on the sea opens nothing and says a marker goes on an island', !dialog.open && toldOnIsland()
+      && !sync.changing && scene.undo === undone);
+    const spot = dblclickAt([250, 150]);
+    check('a double click on an island opens the marker editor for that island', dialog.open
+      && $('#dialogTitle').textContent === 'New marker' && $('#deleteMarker').hidden && $('#newKind').hidden
+      && kindInput.value === 'poi' && nameInput.value === '' && !doneInput.checked && at(editor.position, spot) && at(spot, [250, 150], 1)
+      && editor.place.areaId === 'area_1' && editor.place.islandId === drawn()[0].id && !editor.place.marker);
+    check('editor shows position', $('#dialogPosition').textContent === `Atlas coordinates: ${spot.map((v) => v.toFixed(1)).join(', ')}`);
+    mouse('dblclick', map, ...toScreen([270, 180]));
+    check('editor does not reopen while open', at(editor.position, spot));
+    $('#deleteMarker').click();
+    check('nothing to delete for a new marker', dialog.open);
     kindInput.value = 'spawn';
     fire(kindInput, new Event('change'));
-    check('placeholder knows the dataset kinds', nameInput.placeholder === 'Sacrificial Stones');
-    await submit('Stones 2');
-    check('the map marker is saved in the dataset', drawn()[0].markers.length === 1 && marker().kind === 'spawn'
-      && marker().label === 'Stones 2' && at(marker().position, [250, 150]) && marker().id.startsWith('k_')
-      && !('done' in marker()) && $(MAP_MARKER).dataset.marker === marker().id
-      && $(MAP_MARKER + ' text').textContent === 'Stones 2' && labels() === 'Portal A|Base 2|Hidden 2|Elsewhere');
-    check('the marker tool stays after the save', draw.tool === 'marker' && !dialog.open);
+    check('placeholder follows kind', nameInput.placeholder === 'Sacrificial Stones');
+    nameInput.value = '   ';
+    form.requestSubmit();
+    check('blank name is rejected', dialog.open && nameInput.validationMessage === 'Enter a label');
+    fire(nameInput, new Event('input'));
+    check('typing clears the error', nameInput.validationMessage === '');
+    await submit(' Stones 2 ');
+    check('the marker is saved on its island', drawn()[0].markers.length === 1 && marker().kind === 'spawn'
+      && marker().label === 'Stones 2' && at(marker().position, spot) && marker().id.startsWith('k_')
+      && !('done' in marker()) && $(MAP_MARKER).dataset.marker === marker().id && $(MAP_MARKER + ' text').textContent === 'Stones 2'
+      && scene.undo === undone + 1 && $('#saveState').hidden);
+    check('saving a marker shows the markers, its kind included', view.visible && $('#toggle').checked
+      && filterBox('spawn').checked && shown($(MAP_MARKER)) && $('#status').textContent.endsWith('markers: 5'));
+    const id = marker().id;
+    ctrl('KeyZ');
+    await settled();
+    check('undo takes a new marker away', !drawn()[0].markers?.length && !$(MAP_MARKER) && scene.redo === 1);
+    ctrl('KeyY');
+    await settled();
+    check('and redo brings it back', marker().id === id && !!$(MAP_MARKER));
 
     const touch = { pointerId: 2, pointerType: 'touch' };
-    press([250, 150], $(MAP_MARKER));
+    press(spot, $(MAP_MARKER));
     pointer('pointerdown', map, 600, 600, touch);
     pointer('pointermove', map, 620, 620, touch);
     pointer('pointerup', map, 620, 620, touch);
-    release([250, 150]);
+    release(spot);
     check('a second finger cancels the marker drag', !$(MAP_MARKER).getAttribute('transform') && !dialog.open && !sync.changing);
     networkDown();
-    dragMapMarker([250, 150], [270, 170]);
-    check('a dragged map marker follows the pointer', $(MAP_MARKER).getAttribute('transform').startsWith('translate(')
+    dragMapMarker(spot, [270, 170]);
+    check('a dragged marker follows the pointer', $(MAP_MARKER).getAttribute('transform').startsWith('translate(')
       && !$(MAP_MARKER + ' > rect').getAttribute('transform'));
     await settled();
-    check('a failed move puts the marker back', hint() === 'Not saved: network down' && !$(MAP_MARKER).getAttribute('transform')
-      && at(marker().position, [250, 150]));
+    check('a failed move puts the marker back and says why where saving is told', saveFailed('Not saved: network down')
+      && !$(MAP_MARKER).getAttribute('transform') && at(marker().position, spot) && !refused());
     window.fetch = realFetch;
-    dragMapMarker([250, 150], [270, 170]);
+    dragMapMarker(spot, [270, 170]);
     await settled();
-    check('a dragged map marker is saved at its new place', !refused() && draw.error === null && drawn()[0].markers.length === 1 && at(marker().position, [270, 170])
-      && marker().label === 'Stones 2' && !('label_offset' in marker()) && !$(MAP_MARKER).getAttribute('transform'));
+    check('a dragged marker is saved at its new place', $('#saveState').hidden && drawn()[0].markers.length === 1
+      && at(marker().position, [270, 170]) && marker().label === 'Stones 2' && !('label_offset' in marker())
+      && !$(MAP_MARKER).getAttribute('transform'));
+    const saved = scene.undo;
+    dragMapMarker([270, 170], [10, 400]);
+    check('a marker dropped on the sea goes back where it was, and the page says why', toldOnIsland()
+      && !$(MAP_MARKER).getAttribute('transform') && !sync.changing && scene.undo === saved && at(marker().position, [270, 170]));
 
     const leader = () => $(MAP_MARKER + ' > path');
     const onFile = leader().getAttribute('d');
@@ -1061,7 +879,7 @@
       && $(MAP_MARKER + ' > rect').getAttribute('transform') === $(MAP_MARKER + ' > text').getAttribute('transform')
       && at([x, y], [270, 170]) && at([labelX, labelY], [320, 180]));
     await settled();
-    check('a failed label move puts the label back', hint() === 'Not saved: network down' && leader().getAttribute('d') === onFile
+    check('a failed label move puts the label back', saveFailed('Not saved: network down') && leader().getAttribute('d') === onFile
       && !$(MAP_MARKER + ' > rect').getAttribute('transform'));
     window.fetch = realFetch;
     dragLabel();
@@ -1069,33 +887,101 @@
     check('a dragged label is saved as an offset, the marker stays', at(marker().position, [270, 170])
       && at(marker().label_offset, [50, 10]) && leader().getAttribute('d').endsWith('L320 180'));
 
+    // Onto the hand-written island of the area that has an origin: the marker is put in its coordinates.
+    const hand = () => areaById('d').islands[0].markers;
+    const before = scene.undo;
+    dragMapMarker([270, 170], [17, 23]);
+    await settled();
+    const moved = hand().find((m) => m.id === id);
+    check('a marker dropped on an island of another area moves there, in that area\'s coordinates, in one step',
+      drawn()[0].markers.length === 0 && hand().length === 5 && at(moved.position, [7, 3]) && at(moved.label_offset, [50, 10])
+      && moved.label === 'Stones 2' && pin(id).closest('[data-dataset]').dataset.dataset === 'd' && scene.undo === before + 1);
+    ctrl('KeyZ');
+    await settled();
+    check('undo brings a moved marker back to its island', marker().id === id && at(marker().position, [270, 170])
+      && hand().length === 4 && pin(id).closest('[data-dataset]').dataset.dataset === 'area_1' && scene.undo === before);
+
     click([270, 170], $(MAP_MARKER + ' text'));
-    check('a click on a map marker opens it', dialog.open && $('#dialogTitle').textContent === 'Edit map marker'
-      && editor.id === marker().id && nameInput.value === 'Stones 2' && kindInput.value === 'spawn'
-      && !$('#deleteMarker').hidden && $('#markerDoneRow').hidden);
-    const id = marker().id;
-    await submit('Altar', 'boss');
-    check('an edited map marker keeps its id and place', drawn()[0].markers.length === 1 && marker().kind === 'boss'
-      && marker().id === id && marker().label === 'Altar' && at(marker().position, [270, 170])
-      && at(marker().label_offset, [50, 10]) && $(MAP_MARKER).dataset.kind === 'boss');
+    check('a click on a marker opens it', dialog.open && $('#dialogTitle').textContent === 'Edit marker'
+      && editor.id === id && nameInput.value === 'Stones 2' && kindInput.value === 'spawn' && !doneInput.checked
+      && !$('#deleteMarker').hidden && at(editor.position, [270, 170]));
+    await submit('Altar', 'boss', true);
+    check('an edited marker keeps its id and place, and can be completed', drawn()[0].markers.length === 1
+      && marker().kind === 'boss' && marker().id === id && marker().label === 'Altar' && marker().done === true
+      && at(marker().position, [270, 170]) && at(marker().label_offset, [50, 10]) && $(MAP_MARKER).dataset.kind === 'boss'
+      && $(MAP_MARKER).classList.contains('done') && $(MAP_MARKER + ' text').getAttribute('text-decoration') === 'line-through');
+    $('#hideDone').click();
+    check('"Hide completed" hides it', !shown($(MAP_MARKER)));
+    $('#hideDone').click();
+    check('a right click on a marker opens it too', !mouse('contextmenu', $(MAP_MARKER)) && dialog.open && doneInput.checked);
+    await submit('Altar', undefined, false);
+    check('a marker no longer completed says nothing of it', !('done' in marker()) && !$(MAP_MARKER).classList.contains('done'));
+
+    // A second marker on the island: what goes with the island, or its area, is counted when asked.
+    mouse('dblclick', map, ...toScreen([240, 140]));
+    await submit('Chest');
+    let asked = '';
+    window.confirm = (text) => {
+      asked = text;
+      return false;
+    };
+    selectArea('area_1');
+    $('#areaDelete').click();
+    check('deleting an area names how many islands and markers go with it',
+      asked === 'Delete the area "North Isles"? Its islands (1) and markers (2) will be deleted with it.');
+    pick('erase');
+    click([205, 195], $(DRAWN + ' > path'));
+    check('deleting an island names how many markers go with it',
+      asked === `Delete the island "${drawn()[0].id}"? Its regions and markers (2) will be deleted with it.` && drawn().length === 1);
+    window.confirm = () => true;
+    click([205, 195], $(DRAWN + ' > path'));
+    await settled();
+    check('an island deleted takes its markers with it', drawn().length === 0 && !$(MAP_MARKER)
+      && $('#status').textContent.endsWith('markers: 4'));
+    ctrl('KeyZ');
+    await settled();
+    check('undo brings the island back with its markers', drawn()[0].markers.map((m) => m.label).join() === 'Altar,Chest'
+      && document.querySelectorAll(MAP_MARKER).length === 2);
+    key('Escape');
+
     click([270, 170], $(MAP_MARKER));
     window.confirm = () => false;
     $('#deleteMarker').click();
-    check('deleting a map marker asks first', dialog.open && drawn()[0].markers.length === 1);
-    window.confirm = () => true;
+    check('deleting a marker asks first', dialog.open && drawn()[0].markers.length === 2);
+    window.confirm = (text) => text === 'Delete this marker?';
     $('#deleteMarker').click();
     await settled();
-    check('the map marker is deleted', drawn()[0].markers.length === 0 && !$(MAP_MARKER) && !dialog.open);
+    check('the marker is deleted', drawn()[0].markers.length === 1 && !pin(id) && !dialog.open);
+    const panelWas = view.panel;
+    setPanel(null);
+    ctrl('KeyZ');
+    await settled();
+    check('undo brings a deleted marker back, with the Edit panel closed too', drawn()[0].markers.length === 2 && !!pin(id));
+    networkDown();
+    ctrl('KeyY');
+    await settled();
+    window.fetch = realFetch;
+    check('an undo or redo that fails with the panel closed says so where it can be seen',
+      !$('#saveState').hidden && $('#saveState').classList.contains('error') && drawn()[0].markers.length === 2);
+    setPanel(panelWas);
+    for (const label of ['Altar', 'Chest']) {
+      click([270, 170], document.querySelector(MAP_MARKER));
+      check(`the marker "${label}" opens`, nameInput.value === label);
+      $('#deleteMarker').click();
+      await settled();
+    }
+    check('and the island has no markers left', drawn()[0].markers.length === 0);
+    await checkNewKind();
 
     // A hand-written marker of an area with an origin, at a place no round trip through the page keeps exactly.
     const stones = () => areaById('d').islands[0].markers.find((m) => m.id === 's');
     const place = JSON.stringify(stones().position);
     click([0, 0], $('[data-dataset="d"] .marker[data-marker="s"]'));
-    check('a hand-written map marker opens', dialog.open && nameInput.value === 'Stones' && editor.id === 's');
+    check('a hand-written marker opens', dialog.open && nameInput.value === 'Stones' && editor.id === 's');
     await submit('Altar stones');
-    check('a new label leaves the place of a map marker as it was written, and what else it holds',
+    check('a new label leaves the place of a marker as it was written, and what else it holds',
       stones().label === 'Altar stones' && JSON.stringify(stones().position) === place && stones().seen === 'kept as well'
-      && !refused());
+      && !('done' in stones()) && $('#saveState').hidden);
   }
 
   // ---------- Other pages and hand edits: the page follows them and never overwrites them ----------
@@ -1228,29 +1114,25 @@
     check('an undo made on another page arrives too: every page shares one history', !!$(SOUTH) && scene.redo === 1
       && !$('#drawRedo').disabled);
 
-    const hidden = personal[2];
-    mouse('contextmenu', userMarker(hidden.id));
-    beforeNextPost(() => elsewhere('marker', () => ({
-      marker: { id: 'm_far', kind: 'poi', label: 'Far', position: [420, 320], done: false },
-    })));
-    await submit('Hidden 2', undefined, true);
-    check('a marker saved against a world changed elsewhere goes through by itself, and the other markers stay',
-      savedOk() && labels() === 'Portal A|Base 2|Hidden 2|Elsewhere|Far' && markerById(hidden.id).done === true
-      && scene.markers.map((m) => m.label).join('|') === labels() && markerLayer.children.length === 5
-      && $('#status').textContent.endsWith('markers: 5'));
+    key('Escape');
+    const lateIsland = () => drawn().find((island) => island.name === 'Late');
+    mouse('dblclick', map, ...toScreen([445, 233]));
+    beforeNextPost(() => elsewhere('area', (now) => {
+      const area = structuredClone(areaNow(now, 'area_1'));
+      area.islands.find((island) => island.name === 'Late').seen = 'elsewhere';
+      return { area };
+    }));
+    await submit('Far', undefined, true);
+    check('a marker saved against an island changed elsewhere goes through by itself, and keeps that change',
+      lateIsland().markers.map((m) => m.label).join() === 'Far' && lateIsland().markers[0].done === true && lateIsland().seen === 'elsewhere'
+      && $('#saveState').hidden && $('#status').textContent.endsWith('markers: 5'));
   }
 
   function closePanel() {
-    $('#toggle').click();
-    addButton.click();
-    check('placing a marker closes the draw panel', $('#drawPanel').hidden && draw.tool === null && placing && view.visible
-      && view.panel === null);
-    click([10, 400]);
-    check('the personal marker editor is back', dialog.open && $('#dialogTitle').textContent === 'New marker'
-      && !$('#markerDoneRow').hidden && editor.map === null);
-    $('#cancelMarker').click();
     $('#draw').click();
-    check('the panel reopens without a tool', !$('#drawPanel').hidden && draw.tool === null && !placing);
+    check('the draw panel closes', $('#drawPanel').hidden && draw.tool === null && view.panel === null);
+    $('#draw').click();
+    check('the panel reopens without a tool', !$('#drawPanel').hidden && draw.tool === null);
     $('#filters').click();
     check('filters close the draw panel', $('#drawPanel').hidden && !$('#filterPanel').hidden
       && $('#draw').getAttribute('aria-expanded') === 'false');
@@ -1260,6 +1142,7 @@
 
   const worldNames = () => [...$('#world').options].map((option) => option.value).join('|');
   const worldHint = () => $('#worldHint').textContent;
+  const settingsHint = () => $('#settingsHint').textContent;
   const languageCodes = () => [...$('#language').options].map((option) => option.value).join('|');
   const chooseLanguageBySelect = (code) => {
     $('#language').value = code;
@@ -1298,7 +1181,8 @@
     };
     deleteWorld();
     check('a cancelled or unchanged name and a deletion not confirmed ask the server nothing', made.post === 0
-      && !sync.waiting && offered === 'Midgard' && asked.startsWith('Delete the world "Midgard"?') && worldHint() === '');
+      && !sync.waiting && offered === 'Midgard' && asked.startsWith('Delete the world "Midgard" with all its areas, islands and markers?\nIts folder is moved')
+      && worldHint() === '');
     window.fetch = realFetch;
 
     window.prompt = () => 'a/b';
@@ -1320,12 +1204,15 @@
     check('the server keeps the last world too', worldHint() === 'The last world cannot be deleted');
     check('refused changes leave the world as it is', scene.world === 'Midgard' && worldNames() === 'Midgard'
       && location.search === '' && !leaving());
+    $('#settings').click();
+    check('the settings open in a panel of their own, closing the world panel', !$('#settingsPanel').hidden && $('#worldPanel').hidden
+      && $('#settings').getAttribute('aria-expanded') === 'true' && $('#worlds').getAttribute('aria-expanded') === 'false');
     check('every language is offered, named in itself, with the one spoken chosen', languageCodes() === Object.keys(languages).join('|')
       && $('#language').value === 'en' && $('#language').selectedOptions[0].textContent === 'English'
       && document.documentElement.lang === 'en');
     await chooseUnknownLanguage();
     check('a language the atlas has no words for is refused with the reason, and the page stays as it is',
-      worldHint() === "Unknown language: 'xx'" && $('#language').value === 'en' && $('#worldHint').classList.contains('error'));
+      settingsHint() === "Unknown language: 'xx'" && $('#language').value === 'en' && $('#settingsHint').classList.contains('error'));
 
     const chooseThemeBySelect = (id) => {
       if (![...$('#theme').options].some((option) => option.value === id)) $('#theme').append(new Option('?', id));
@@ -1342,9 +1229,13 @@
     await chooseThemeBySelect('zz');
     $('#theme').querySelector('[value="zz"]').remove();
     check('a theme there is no file of is refused with the reason, and the one shown stays',
-      worldHint() === "Unknown theme: 'zz'" && $('#theme').value === 'dark' && document.documentElement.dataset.theme === 'dark');
+      settingsHint() === "Unknown theme: 'zz'" && $('#theme').value === 'dark' && document.documentElement.dataset.theme === 'dark');
     await chooseThemeBySelect('light');
     check('the light theme comes back', sea() === lightSea);
+    $('#settings').click();
+    check('the settings close again, and what they said goes with them', $('#settingsPanel').hidden && settingsHint() === ''
+      && $('#settings').getAttribute('aria-expanded') === 'false');
+    $('#worlds').click();
 
     state.expectWorld = 'Vanaheim';
     window.prompt = () => ' Vanaheim ';
@@ -1359,7 +1250,7 @@
       && $('#worldTitle').textContent === 'Vanaheim · islands: 0' && $('#problem').hidden);
     check('both worlds are listed, and now either can be deleted', worldNames() === 'Midgard|Vanaheim'
       && $('#world').value === 'Vanaheim' && !$('#worldDelete').disabled && worldHint() === '');
-    check('a new world is empty and shares nothing with the other', areas.length === 0 && personal.length === 0
+    check('a new world is empty and shares nothing with the other', areas.length === 0
       && !kinds.custom_1 && $('#home').disabled && $('#status').textContent === '100% · markers: 0' && scene.undo === 0
       && $('#worldPanel').hidden);
     $('#draw').click();
@@ -1380,12 +1271,11 @@
     const [x, y, w, h] = emptyExtent;
     check('a world that cannot be read says which file is wrong', !$('#problem').hidden && scene.error.startsWith('01.json: ')
       && $('#problemText').textContent === scene.error && $('#worldTitle').textContent === 'Broken · islands: 0');
-    check('there is no map and no marker can be put on it; the empty frame is shown', addButton.disabled && $('#home').disabled
+    check('there is no map; the empty frame is shown', $('#home').disabled
       && $('#land').children.length === 0 && $('#status').textContent === '100% · markers: 0'
       && extent === emptyExtent && near(view.cx, x + w / 2) && near(view.cy, y + h / 2) && near(view.scale, fitScale()));
-    addButton.click();
     mouse('dblclick', map, 300, 300);
-    check('neither by the button nor by a double click', !placing && !dialog.open);
+    check('a double click puts no marker on it, and gives no advice about islands', !dialog.open && $('#saveState').hidden);
     $('#worlds').click();
     check('another world can still be chosen', !$('#worldPanel').hidden && worldNames() === 'Broken|Other'
       && $('#world').value === 'Broken' && !$('#world').disabled && !$('#worldNew').disabled && !$('#worldDelete').disabled);
@@ -1405,7 +1295,7 @@
     await handEdit('01.json', JSON.stringify(fixed));
     await until(() => !scene.error);
     check('once the file is fixed the map comes back by itself', $('#problem').hidden && $('#problemText').textContent === ''
-      && !addButton.disabled && !!$('#land [data-dataset="fixed"] [data-island="i"]')
+      && !!$('#land [data-dataset="fixed"] [data-island="i"]')
       && $('#worldTitle').textContent === 'Broken · islands: 1' && areas.length === 1 && areaById('fixed').islands.length === 1);
     check('the first map is shown whole, with the work in progress still there', near(view.scale, fitScale())
       && extent !== emptyExtent && !$('#drawPanel').hidden && draw.tool === 'island' && count() === 3
@@ -1418,13 +1308,13 @@
     zoom(1.3, 200, 150);
     const kept = JSON.stringify(view);
     [A, B].forEach((p) => click(p));
-    await handEdit('markers.json', '[]');
+    await handEdit('kinds.json', '[]');
     await until(() => scene.error);
     check('a world that breaks while it is open keeps what was being drawn, the panel and the selected area',
-      $('#problemText').textContent.startsWith('markers.json: ') && !$('#problem').hidden && !$('#drawPanel').hidden
-      && view.panel === 'draw' && draw.tool === 'island' && count() === 2 && addButton.disabled
+      $('#problemText').textContent.startsWith('kinds.json: ') && !$('#problem').hidden && !$('#drawPanel').hidden
+      && view.panel === 'draw' && draw.tool === 'island' && count() === 2
       && $('#land').children.length === 0 && areas.length === 0 && draw.area === 'area_1' && JSON.stringify(view) === kept);
-    await handEdit('markers.json', JSON.stringify({ schema_version: 1, markers: [] }));
+    await handEdit('kinds.json', JSON.stringify({ schema_version: 1, kinds: {} }));
     await until(() => !scene.error);
     check('once it is repaired, the selection, the view and the drawing are as they were', $('#drawArea').value === 'area_1'
       && draw.area === 'area_1' && JSON.stringify(view) === kept && count() === 2 && !$('#drawPanel').hidden);
@@ -1454,10 +1344,11 @@
   async function russianPage() {
     check('the page speaks the language the browser asks for', document.documentElement.lang === 'ru' && language === 'ru'
       && texts['tools.fit'] !== 'Whole map' && document.title === texts['page.title']);
-    check('the buttons are labelled in it', $('#fit').textContent === texts['tools.fit'] && $('#home').textContent === texts['tools.home']
-      && $('#worldNew').textContent === texts['common.new'] && $('#add').textContent === texts['tools.add']
+    check('the buttons are labelled in it', $('#fit').title === texts['tools.fit'] && $('#home').getAttribute('aria-label') === texts['tools.home']
+      && $('#settings').title === texts['tools.settings'] && $('#draw').textContent === texts['tools.draw']
+      && $('#worldNew').textContent === texts['common.new']
       && $('#minus').title === texts['tools.zoom_out']);
-    check('the status line and the legend are in it', $('#status').textContent === fill('status.markers', { zoom: 100, count: 1 })
+    check('the status line and the legend are in it', $('#status').textContent === fill('status.markers', { zoom: 100, count: 4 })
       && $('#mapLegend').textContent.includes(texts['biome.meadows']) && !$('#mapLegend').textContent.includes('Meadows')
       && $('#worldTitle').textContent === fill('world.line', { world: 'Midgard', count: 1 }));
     check('so are the kinds of markers', kindInput.querySelector('optgroup').label === texts['group.places']
@@ -1467,7 +1358,7 @@
       asked = text;
       return false;
     };
-    mouse('contextmenu', userMarker('m_a'));
+    mouse('contextmenu', pin('m_a'));
     $('#deleteMarker').click();
     check('the editor and its questions are in it', asked === texts['marker.delete_confirm']
       && $('#dialogTitle').textContent === texts['dialog.edit_marker'] && dialog.open);
@@ -1475,6 +1366,8 @@
 
     $('#draw').click();
     check('the hints are in it', $('#drawHint').textContent === texts['hint.none']);
+    $('#areaDelete').click();
+    check('so is the question of what goes with an area', asked === fill('area.delete_confirm', { area: 'd', islands: 1, markers: 4 }));
     window.prompt = (text) => {
       asked = text;
       return 'Elsewhere';
@@ -1494,8 +1387,9 @@
     $('#worldNew').click();
     await settled();
     check('so does a world the server will not make', worldHint() === texts['error.world_name']);
+    $('#settings').click();
     await chooseUnknownLanguage();
-    check('and a language it does not know', worldHint() === fill('error.language', { value: "'xx'" }) && $('#language').value === 'ru');
+    check('and a language it does not know', settingsHint() === fill('error.language', { value: "'xx'" }) && $('#language').value === 'ru');
     check('no text is left without its words', unfilled().length === 0 && visibleTexts().length > 100);
 
     state.phase = 'chosen';
@@ -1507,19 +1401,18 @@
   // The page after the language was chosen: the browser still asks for Russian.
   function chosenLanguage() {
     check('the language chosen outweighs the one the browser asks for', document.documentElement.lang === 'en' && language === 'en'
-      && $('#language').value === 'en' && $('#fit').textContent === 'Whole map' && $('#status').textContent === '100% · markers: 1'
+      && $('#language').value === 'en' && $('#fit').title === 'Whole map' && $('#status').textContent === '100% · markers: 4'
       && scene.world === 'Midgard' && unfilled().length === 0);
   }
 
   // ---------- The run ----------
 
-  const markersAndView = () => run(checkInitialState, checkZoomAndKeys, checkPanAndPinch, checkFilters,
-    checkCreateEditDelete, checkMarkerPointer, checkVisibility);
+  const markersAndView = () => run(checkInitialState, checkZoomAndKeys, checkPanAndPinch, checkFilters, checkVisibility);
 
   async function servedPage() {
     await markersAndView();
-    await run(checkSaveFailures, checkNewKind, createArea, drawIsland, drawRegion, editRegion, editIsland,
-      undoAndRedoSaved, erase, secondArea, handWritten, mapMarkers, changesElsewhere, closePanel, worlds);
+    await run(checkOffline, createArea, drawIsland, drawRegion, editRegion, editIsland,
+      undoAndRedoSaved, erase, secondArea, handWritten, markersOnIslands, changesElsewhere, closePanel, worlds);
   }
 
   async function exportedPage() {
@@ -1528,17 +1421,9 @@
       calls++;
       return Promise.reject(Error('a standalone page has no server'));
     };
-    check('changes kept in the browser apply on top of the markers of the file; what is not a change is ignored',
-      personal.map((m) => m.id).join() === 'm_a,m_file' && markerById('m_a').label === 'Portal A'
-      && markerLayer.children.length === 2 && sync.pending.length === 2);
-    check('the page says where markers are saved', saveMessage().includes('Standalone HTML'));
-    mouse('contextmenu', userMarker('m_file'));
-    window.confirm = () => true;
-    $('#deleteMarker').click();
-    check('a marker of the file is deleted in the browser', !userMarker('m_file') && personal.length === 1 && savedOk());
     await markersAndView();
-    state.step = progress.textContent = 'checkStandalone';
-    await checkStandalone(() => calls);
+    state.step = progress.textContent = 'checkViewOnly';
+    await checkViewOnly(() => calls);
   }
 
   function finish() {

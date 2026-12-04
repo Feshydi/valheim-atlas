@@ -88,6 +88,18 @@ class SvgTest(unittest.TestCase):
         self.assertIn('>&lt;b&gt;&amp;&quot;</text>', markers)
         self.assertNotIn('<b>', markers)
         self.assertIn('width="66"', markers)  # minimum label box width
+        self.assertNotIn('done', markers)
+
+    def test_a_completed_marker_is_dimmed_crossed_and_struck_through(self):
+        data = dataset()
+        data['islands'][0]['markers'][1]['done'] = True
+        data['islands'][0]['markers'][0]['done'] = False
+        markers = draw([data]).markers
+        self.assertIn('<g class="marker" data-kind="home" data-marker="h"><title>', markers)
+        self.assertIn('<g class="marker done" data-kind="resource" data-marker="r" opacity=".55"><title>', markers)
+        self.assertEqual(markers.count('<path d="M-10 -10 L10 10 M10 -10 L-10 10" style="stroke: var(--danger)" stroke-width="2.8"/></g>'), 1)
+        self.assertEqual(markers.count('text-decoration="line-through">&lt;b&gt;&amp;&quot;</text>'), 1)
+        self.assertEqual(markers.count('line-through'), 1)
 
     def test_unknown_and_added_kinds(self):
         data = dataset()

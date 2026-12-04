@@ -13,20 +13,27 @@ from atlas.page import _extent, build_page, named_kinds, scene
 from atlas.svg import render
 from atlas.validation import MAX_TEXT
 from atlas.world import Snapshot
-from tests.helpers import AMBER, DRAWN_ISLAND, MARKER, dataset, page_config
+from tests.helpers import AMBER, DRAWN_ISLAND, dataset, page_config
 
 
-def snapshot(datasets=(), markers=(), kinds=None, revision='abc', undo=0, redo=0):
-    return Snapshot(list(datasets), list(markers), kinds or {}, revision, undo, redo)
+def snapshot(datasets=(), kinds=None, revision='abc', undo=0, redo=0):
+    return Snapshot(list(datasets), kinds or {}, revision, undo, redo)
+
+
+def labelled(label, **changes):
+    """dataset() with the label of its first marker changed."""
+    data = dataset(**changes)
+    data['islands'][0]['markers'][0]['label'] = label
+    return data
 
 
 class SceneTest(unittest.TestCase):
     def test_scene_carries_the_drawing_and_the_data_behind_it(self):
-        shown = scene(snapshot([dataset()], [MARKER], revision='abc', undo=2, redo=1))
+        shown = scene(snapshot([dataset()], revision='abc', undo=2, redo=1))
         drawn = {key: shown.pop(key) for key in ('land', 'pins', 'legend')}
         self.assertEqual(shown, {
             'revision': 'abc', 'undo': 2, 'redo': 1, 'extent': [-55, -65, 230, 220], 'home': [11, 22], 'count': 1,
-            'areas': [dataset()], 'markers': [MARKER], 'customKinds': {},
+            'areas': [dataset()], 'customKinds': {},
         })
         self.assertIn('<g data-dataset="d" transform="translate(10 20)"><g data-island="i">', drawn['land'])
         self.assertIn('<g class="marker" data-kind="home" data-marker="h">', drawn['pins'])
@@ -56,7 +63,7 @@ class SceneTest(unittest.TestCase):
 
 
 class PageTest(unittest.TestCase):
-    SHOWN = {'world': 'North', 'worlds': ['North'], 'etag': 'e', **scene(snapshot([dataset(), dataset(id='e', islands=[DRAWN_ISLAND])], [MARKER]))}
+    SHOWN = {'world': 'North', 'worlds': ['North'], 'etag': 'e', **scene(snapshot([dataset(), dataset(id='e', islands=[DRAWN_ISLAND])]))}
 
     def test_config_and_static_parts(self):
         page = build_page(self.SHOWN)
@@ -87,17 +94,18 @@ class PageTest(unittest.TestCase):
         self.assertEqual(config['kindGroups'][ru['group.places']]['home'], [ru['kind.home'], '🏠'])
         self.assertEqual(config['biomes']['meadows'], ru['biome.meadows'])
         self.assertIn('<html lang="ru" data-theme="light">', page)
-        self.assertIn(f'<button id="fit">{ru["tools.fit"]}</button>', page)
+        self.assertIn(f'<button id="draw" aria-expanded="false">{ru["tools.draw"]}</button>', page)
+        self.assertIn(f'id="fit" title="{ru["tools.fit"]}" aria-label="{ru["tools.fit"]}"', page)  # an icon, named for whoever cannot see it
         self.assertIn(f'<span>{ru["biome.meadows"]}</span>', config['scene']['legend'])
-        self.assertNotEqual(ru['tools.fit'], words('en')['tools.fit'])
+        self.assertNotEqual(ru['tools.draw'], words('en')['tools.draw'])
 
     def test_every_text_of_the_template_is_filled_in_and_escaped(self):
         for language in DICTIONARIES:
             self.assertNotIn('{{', build_page(self.SHOWN, language=language), language)
-        evil = {**DICTIONARIES['ru'], 'tools.fit': '<b>"x"</b> {{tools.home}} __SCRIPT__'}
+        evil = {**DICTIONARIES['ru'], 'tools.draw': '<b>"x"</b> {{tools.home}} __SCRIPT__'}
         with mock.patch.dict(DICTIONARIES, ru=evil):
             page = build_page(self.SHOWN, language='ru')
-        self.assertIn('<button id="fit">&lt;b&gt;&quot;x&quot;&lt;/b&gt; {{tools.home}} __SCRIPT__</button>', page)
+        self.assertIn('<button id="draw" aria-expanded="false">&lt;b&gt;&quot;x&quot;&lt;/b&gt; {{tools.home}} __SCRIPT__</button>', page)
         self.assertEqual(page.count('function paint()'), 1)
 
     def test_live_page_carries_the_areas_for_the_editor(self):
@@ -118,7 +126,7 @@ class PageTest(unittest.TestCase):
 
     def test_no_text_of_the_world_can_break_out_of_the_script(self):
         evil = '</script><script>alert(1)</script><!-- & \u2028 \'"'
-        shown = scene(snapshot([dataset(name=evil, notes=evil)], [{**MARKER, 'label': evil}], {'custom_1': [evil[:40], '<']}))
+        shown = scene(snapshot([labelled(evil, name=evil, notes=evil)], {'custom_1': [evil[:40], '<']}))
         shown.update(world=evil, worlds=[evil], error=evil)
         plain = build_page(scene(snapshot()), live=True)
         page = build_page(shown, live=True)
@@ -127,7 +135,7 @@ class PageTest(unittest.TestCase):
         self.assertEqual(page_config(page)['scene'], shown)
 
     def test_inserted_content_is_not_substituted_again(self):
-        shown = scene(snapshot([dataset(name='__SCRIPT__')], [{**MARKER, 'label': '__CONFIG__ __STYLE__ __NOPE__'}]))
+        shown = scene(snapshot([labelled('__CONFIG__ __STYLE__ __NOPE__', name='__SCRIPT__')]))
         page = build_page(shown, live=True)
         self.assertEqual(page_config(page)['scene'], shown)
         self.assertEqual(page.count('function paint()'), 1)

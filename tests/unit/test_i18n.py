@@ -22,10 +22,7 @@ DYNAMIC_PYTHON = {
     "f'group.{group}'": [f'group.{group}' for group in KIND_GROUPS],
     "f'biome.{key}'": [f'biome.{key}' for key in BIOMES],
 }
-DYNAMIC_JS = {
-    "`dialog.${marker ? 'edit' : 'new'}_${map ? 'map_marker' : 'marker'}`":
-        ['dialog.edit_marker', 'dialog.new_marker', 'dialog.edit_map_marker', 'dialog.new_map_marker'],
-}
+DYNAMIC_JS = {}
 
 
 def placeholders(text):

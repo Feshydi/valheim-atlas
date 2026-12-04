@@ -92,7 +92,7 @@ _ICONS = {
     'portal': '<circle r="11" fill="#986842" stroke="#f1b85c" stroke-width="3"/><circle r="6" fill="#45464b"/>',
     'trader': '<rect x="-10" y="-8" width="20" height="16" rx="2" fill="#d5ab5b" stroke="#72542f"/><path d="M-5 -8 V-13 H5 V-8 M-10 -1 H10" fill="none" stroke="#72542f" stroke-width="2"/>',
     'outpost': '<path d="M-11 10 V-3 L0 -13 L11 -3 V10Z" fill="#c49a63" stroke="#74583e" stroke-width="2"/>',
-    'dock': '<path d="M0 -12 V10 M-9 0 Q-9 12 0 12 Q9 12 9 0 M-5 -5 H5" fill="none" stroke="#36535c" stroke-width="3"/>',
+    'dock': f'<path d="M0 -12 V10 M-9 0 Q-9 12 0 12 Q9 12 9 0 M-5 -5 H5" fill="none" {paint(stroke="compass")} stroke-width="3"/>',
 }
 _DEFAULT_ICON = f'<circle r="8" {paint("paper", "marker-line")} stroke-width="2"/><circle r="3" {paint("marker-line")}/>'
 
@@ -108,16 +108,21 @@ def _icon(kind, kinds):
 
 
 def _marker(marker, kinds):
+    """A completed marker is dimmed, crossed out and its label struck through."""
     x, y = marker['position']
     dx, dy = marker.get('label_offset', DEFAULT_LABEL_OFFSET)
     lx, ly = x + dx, y + dy
     label, kind = esc(marker['label']), marker['kind']
     width = max(66, len(marker['label']) * 10.1 + 30)
-    return (f'<g class="marker" data-kind="{esc(kind)}" data-marker="{esc(marker["id"])}"><title>{label}</title>'
+    done = ('', '', '', '')
+    if marker.get('done'):
+        done = (' done', ' opacity=".55"', ' text-decoration="line-through"',
+                f'<path d="M-10 -10 L10 10 M10 -10 L-10 10" {paint(stroke="danger")} stroke-width="2.8"/>')
+    return (f'<g class="marker{done[0]}" data-kind="{esc(kind)}" data-marker="{esc(marker["id"])}"{done[1]}><title>{label}</title>'
             f'<path d="M{x} {y} L{lx} {ly}" {paint(stroke="marker-line")} stroke-width="1.5" fill="none"/>'
-            f'<g transform="translate({x} {y})">{_icon(kind, kinds)}</g>'
+            f'<g transform="translate({x} {y})">{_icon(kind, kinds)}{done[3]}</g>'
             f'<rect x="{lx-width/2}" y="{ly-16}" width="{width}" height="32" rx="6" {paint("paper", "line")} stroke-width="1.3"/>'
-            f'<text x="{lx}" y="{ly+5.5}" text-anchor="middle" font-size="17" font-weight="600" {paint("ink")}>{label}</text></g>')
+            f'<text x="{lx}" y="{ly+5.5}" text-anchor="middle" font-size="17" font-weight="600" {paint("ink")}{done[2]}>{label}</text></g>')
 
 
 # ---------- Legend ----------

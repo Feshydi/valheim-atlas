@@ -19,7 +19,7 @@ from atlas import server as server_module
 from atlas.page import WEB, build_page, scene
 from atlas.server import AtlasServer
 from atlas.storage import LOCK_FILE, write_bytes
-from atlas.world import KINDS_FILE, MARKER_FILE, Worlds
+from atlas.world import KINDS_FILE, Worlds
 from tests.helpers import TempDirCase, dataset, tree
 
 BROWSER = next(filter(None, map(shutil.which, (
@@ -31,25 +31,11 @@ BROWSER = next(filter(None, map(shutil.which, (
 ))), None)
 SCENARIO = Path(__file__).with_name('browser_scenario.js')
 JS_FUNCTION = re.compile(r'^((?:async )?function (\w+)\(.*\) \{)$', re.M)
-STANDALONE_ONLY = {'isChange', 'storePending'}  # app.js functions that only the exported page calls
 # How many checks each run makes: a check added or removed must be counted here on purpose.
-SERVED_CHECKS, BROKEN_CHECKS, EXPORTED_CHECKS, RUSSIAN_CHECKS = 261, 11, 102, 11
+SERVED_CHECKS, BROKEN_CHECKS, EXPORTED_CHECKS, RUSSIAN_CHECKS = 234, 11, 62, 12
 WORLD = 'Midgard'
-SAVED_MARKER = {'id': 'm_a', 'kind': 'portal', 'label': 'Portal A', 'position': [150, 100], 'done': True, 'note': 'kept'}
-# The markers file of an exported page, and the changes of markers its browser kept: of those only
-# the last two are changes, an edit of m_a and a deletion of m_gone; m_file is left as it is.
-FILE_MARKERS = [{'id': 'm_a', 'kind': 'poi', 'label': 'Old label', 'position': [0, 0]},
-                {'id': 'm_gone', 'kind': 'poi', 'label': 'Gone', 'position': [5, 5]},
-                {'id': 'm_file', 'kind': 'poi', 'label': 'From file', 'position': [0, 0], 'done': False}]
-STORED = [None, 'text', SAVED_MARKER, {'op': 'markers', 'markers': []}, {'op': 'delete_marker', 'id': 5},
-          {'op': 'marker', 'marker': {**SAVED_MARKER, 'id': 1}}, {'op': 'marker', 'marker': {**SAVED_MARKER, 'position': [1]}},
-          {'op': 'marker', 'marker': SAVED_MARKER}, {'op': 'delete_marker', 'id': 'm_gone'}]
 VALID = {'schema_version': 1, 'id': 'other', 'origin': [0, 0], 'bounds': [0, 0, 100, 100],
          'islands': [{'id': 'i', 'biome': 'meadows', 'outline': 'M0 0 L100 0 L100 100Z'}]}
-
-
-def markers_doc(*markers):
-    return {'schema_version': 1, 'markers': list(markers)}
 
 
 def browser_dataset(with_home):
@@ -58,6 +44,8 @@ def browser_dataset(with_home):
     island['lore'] = 'kept too'
     # A place that a round trip through the page, origin added and taken away, would not keep exactly.
     island['markers'].append({'id': 's', 'kind': 'spawn', 'label': 'Stones', 'position': [50.125, 50.005], 'seen': 'kept as well'})
+    # Completed, at world [150, 100]; what the editor knows nothing about is kept.
+    island['markers'].append({'id': 'm_a', 'kind': 'portal', 'label': 'Portal A', 'position': [140, 80], 'done': True, 'note': 'kept'})
     if not with_home:
         island['markers'].pop(0)
     return data
@@ -133,22 +121,20 @@ class BrowserTest(TempDirCase):
             finally:
                 server.shutdown()
 
-    def test_exported_page_keeps_markers_in_browser(self):
-        self.world(WORLD, {'01.json': browser_dataset(with_home=False), MARKER_FILE: markers_doc(*FILE_MARKERS)})
+    def test_exported_page_only_shows_the_map(self):
+        self.world(WORLD, {'01.json': browser_dataset(with_home=False)})
         world = Worlds(self.tmp).get(WORLD)
-        stored = f'localStorage.setItem("valheim-atlas-changes-v3:{WORLD}", {json.dumps(json.dumps(STORED))});'
+        before = tree(self.tmp / WORLD)
         page = self.tmp / 'atlas.html'
-        page.write_text(with_scenario(build_page({'world': world.name, **scene(world.read())}), stored), encoding='utf-8')
-        result = self.run_scenario(page.as_uri(), EXPORTED_CHECKS)
-        self.assertEqual(STANDALONE_ONLY - set(result['hits']), set(), 'app.js functions the scenario never called')
-        self.assertEqual(world.read().markers, FILE_MARKERS)  # the page has no way to the files
+        page.write_text(with_scenario(build_page({'world': world.name, **scene(world.read())})), encoding='utf-8')
+        self.run_scenario(page.as_uri(), EXPORTED_CHECKS)
+        self.assertEqual(tree(self.tmp / WORLD), before)  # the page has no way to the files
 
     def test_served_page_saves_every_change_to_the_world(self):
-        self.world(WORLD, {'01.json': browser_dataset(with_home=True), MARKER_FILE: markers_doc(SAVED_MARKER)})
+        self.world(WORLD, {'01.json': browser_dataset(with_home=True)})
         result = self.serve_scenario('/', SERVED_CHECKS)
         # Only the served page takes every branch, including "Home" and saving via fetch.
-        self.assertEqual(declared_functions() - STANDALONE_ONLY - set(result['hits']), set(),
-                         'app.js functions the scenario never called')
+        self.assertEqual(declared_functions() - set(result['hits']), set(), 'app.js functions the scenario never called')
 
         worlds = Worlds(self.tmp)
         self.assertEqual(worlds.names(), [WORLD, 'Vanaheim'])
@@ -156,12 +142,8 @@ class BrowserTest(TempDirCase):
         self.assertEqual(list((self.tmp / 'Vanaheim').iterdir()), [])
         saved = worlds.get(WORLD).read()
         self.assertEqual(sorted(f.name for f in (self.tmp / WORLD).iterdir()),
-                         [LOCK_FILE, '01.json', 'area_1.json', 'area_2.json', KINDS_FILE, MARKER_FILE])
+                         [LOCK_FILE, '01.json', 'area_1.json', 'area_2.json', KINDS_FILE])
         self.assertEqual(saved.kinds, {'custom_1': ['Amber', '🟡']})
-        self.assertEqual([m['label'] for m in saved.markers], ['Portal A', 'Base 2', 'Hidden 2', 'Elsewhere', 'Far'])
-        self.assertEqual(saved.markers[0], {**SAVED_MARKER, 'position': [160, 110]})  # moved while the map was saved
-        self.assertEqual(saved.markers[1], {**saved.markers[1], 'kind': 'outpost', 'done': True})
-        self.assertIs(saved.markers[2]['done'], True)  # saved over a marker added elsewhere
 
         hand, north, south = saved.datasets
         # What was written by hand and the editor knows nothing about stays as it was.
@@ -171,7 +153,7 @@ class BrowserTest(TempDirCase):
         self.assertEqual((edited['lore'], edited['name'], len(edited['points'])), ('kept too', 'Island <1>', 8))
         self.assertEqual(edited['regions'], browser_dataset(True)['islands'][0]['regions'])
         hand_markers = browser_dataset(True)['islands'][0]['markers']
-        hand_markers[-1]['label'] = 'Altar stones'
+        hand_markers[-2]['label'] = 'Altar stones'  # s; m_a after it stays as written
         self.assertEqual(edited['markers'], hand_markers)
 
         self.assertEqual(set(north), {'schema_version', 'id', 'name', 'origin', 'bounds', 'islands'})
@@ -180,7 +162,9 @@ class BrowserTest(TempDirCase):
         self.assertEqual((first['biome'], first['name'], first['lore'], first['regions'], len(first['points']), first['markers']),
                          ('meadows', 'Named elsewhere', 'from elsewhere', [], 4, []))  # changed elsewhere, never reverted
         self.assertEqual(other['id'], 'i_other')  # drawn by another page while this one was drawing
-        self.assertEqual((late['name'], late['biome'], len(late['points'])), ('Late', 'swamp', 3))
+        self.assertEqual((late['name'], late['biome'], len(late['points']), late['seen']), ('Late', 'swamp', 3, 'elsewhere'))
+        [far] = late['markers']  # saved over a change made elsewhere
+        self.assertEqual((far['label'], far['kind'], far['done']), ('Far', 'poi', True))
         x, y, width, height = north['bounds']
         for island in north['islands']:
             for px, py in island['points']:
@@ -195,7 +179,7 @@ class BrowserTest(TempDirCase):
         self.assertEqual(Worlds(self.tmp).names(), ['Broken', 'Other'])
 
     def test_served_page_speaks_the_language_asked_for_until_one_is_chosen(self):
-        self.world(WORLD, {'01.json': browser_dataset(with_home=True), MARKER_FILE: markers_doc(SAVED_MARKER)})
+        self.world(WORLD, {'01.json': browser_dataset(with_home=True)})
         before = tree(self.tmp / WORLD)
         result = self.serve_scenario('/', RUSSIAN_CHECKS, 'ru-RU,ru')
         self.assertIn('chooseLanguage', result['hits'])

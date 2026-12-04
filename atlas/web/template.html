@@ -18,7 +18,6 @@ __STYLE__
   <rect id="water" fill="url(#pat-ocean)"/>
   <g id="land"></g>
   <g id="markers"></g>
-  <g id="markerLayer"></g>
   <path id="draftShape"/>
   <path id="draftPoints"/>
 </svg>
@@ -27,7 +26,6 @@ __STYLE__
   <summary><h1>{{legend.title}}</h1></summary>
   <small id="worldTitle"></small>
   <div id="mapLegend"></div>
-  <div id="markerLegend"></div>
 </details>
 
 <svg id="compass" viewBox="0 0 100 100" aria-label="{{compass.label}}">
@@ -43,20 +41,29 @@ __STYLE__
 <div id="help">{{help}}</div>
 <div id="status"></div>
 
-<div id="tools" class="panel">
-  <button class="zoom" id="minus" title="{{tools.zoom_out}}">−</button>
-  <button class="zoom" id="plus" title="{{tools.zoom_in}}">+</button>
-  <button id="fit">{{tools.fit}}</button>
-  <button id="home">{{tools.home}}</button>
-  <button id="add" aria-pressed="false">{{tools.add}}</button>
-  <button id="toggle">{{tools.markers}}</button>
-  <button id="filters" aria-expanded="false">{{tools.filters}}</button>
-  <button id="draw" aria-expanded="false">{{tools.draw}}</button>
-  <button id="worlds" aria-expanded="false">{{tools.world}}</button>
-</div>
+<nav id="mapControls" class="panel" aria-label="{{tools.map}}">
+  <button class="icon" id="plus" title="{{tools.zoom_in}}" aria-label="{{tools.zoom_in}}">+</button>
+  <button class="icon" id="minus" title="{{tools.zoom_out}}" aria-label="{{tools.zoom_out}}">−</button>
+  <button class="icon" id="fit" title="{{tools.fit}}" aria-label="{{tools.fit}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+  <button class="icon" id="home" title="{{tools.home}}" aria-label="{{tools.home}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11 12 4l8 7M6 10v10h12V10M10 20v-6h4v6"/></svg></button>
+</nav>
+
+<nav id="tools" class="panel" aria-label="{{tools.actions}}">
+  <div class="group">
+    <button id="filters" aria-expanded="false">{{tools.filters}}</button>
+  </div>
+  <div class="group">
+    <button id="draw" aria-expanded="false">{{tools.draw}}</button>
+    <button id="worlds" aria-expanded="false">{{tools.world}}</button>
+  </div>
+  <div class="group">
+    <button class="icon" id="settings" aria-expanded="false" title="{{tools.settings}}" aria-label="{{tools.settings}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.9 9.9 L21.9 10.3 L21.9 13.7 L18.9 14.1 L18.4 15.4 L20.2 17.8 L17.8 20.2 L15.4 18.4 L14.1 18.9 L13.7 21.9 L10.3 21.9 L9.9 18.9 L8.6 18.4 L6.2 20.2 L3.8 17.8 L5.6 15.4 L5.1 14.1 L2.1 13.7 L2.1 10.3 L5.1 9.9 L5.6 8.6 L3.8 6.2 L6.2 3.8 L8.6 5.6 L9.9 5.1 L10.3 2.1 L13.7 2.1 L14.1 5.1 L15.4 5.6 L17.8 3.8 L20.2 6.2 L18.4 8.6Z"/><circle cx="12" cy="12" r="3"/></svg></button>
+  </div>
+</nav>
 
 <aside id="filterPanel" class="panel" hidden>
   <h2>{{filters.title}}</h2>
+  <label class="all"><input id="toggle" type="checkbox" checked> {{filters.all}}</label>
   <div id="filterList"></div>
   <label><input id="hideDone" type="checkbox"> {{filters.hide_done}}</label>
 </aside>
@@ -70,8 +77,13 @@ __STYLE__
     <button id="worldDelete">{{common.delete}}</button>
   </div>
   <small id="worldHint"></small>
-  <label class="row">{{world.language}} <select id="language" aria-label="{{world.language}}"></select></label>
-  <label class="row">{{world.theme}} <select id="theme" aria-label="{{world.theme}}"></select></label>
+</aside>
+
+<aside id="settingsPanel" class="panel side" hidden>
+  <h2>{{tools.settings}}</h2>
+  <label class="row">{{settings.language}} <select id="language"></select></label>
+  <label class="row">{{settings.theme}} <select id="theme"></select></label>
+  <small id="settingsHint"></small>
 </aside>
 
 <div id="problem" class="panel" role="alert" hidden>
@@ -91,7 +103,6 @@ __STYLE__
   <div class="row">
     <button data-tool="island" aria-pressed="false">{{tool.island}}</button>
     <button data-tool="region" aria-pressed="false">{{tool.region}}</button>
-    <button data-tool="marker" aria-pressed="false">{{tool.marker}}</button>
     <button data-tool="edit" aria-pressed="false">{{tool.edit}}</button>
     <button data-tool="erase" aria-pressed="false">{{tool.erase}}</button>
   </div>
@@ -99,14 +110,14 @@ __STYLE__
   <input id="drawName" type="text" maxlength="120" autocomplete="off" placeholder="{{draw.name}}">
   <small id="drawHint"></small>
   <div class="row">
-    <button id="drawUndo" title="Ctrl+Z">{{draw.undo}}</button>
-    <button id="drawRedo" title="Ctrl+Y">{{draw.redo}}</button>
+    <button class="icon" id="drawUndo" title="{{draw.undo}} (Ctrl+Z)" aria-label="{{draw.undo}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+    <button class="icon" id="drawRedo" title="{{draw.redo}} (Ctrl+Y)" aria-label="{{draw.redo}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
     <button id="drawCancel" title="Esc">{{common.cancel}}</button>
     <button id="drawFinish" title="Enter">{{draw.finish}}</button>
   </div>
 </aside>
 
-<div id="saveState" role="status" hidden><span id="saveMessage"></span><button id="retrySave" hidden>{{common.retry}}</button></div>
+<div id="saveState" role="status" hidden><span id="saveMessage"></span></div>
 
 <dialog id="markerDialog">
   <form id="markerForm">
@@ -119,7 +130,7 @@ __STYLE__
     </div>
     <label for="markerName">{{dialog.label}}</label>
     <input id="markerName" type="text" maxlength="120" required autocomplete="off" placeholder="{{dialog.label_placeholder}}">
-    <label id="markerDoneRow"><input id="markerDone" type="checkbox"> {{dialog.done}}</label>
+    <label><input id="markerDone" type="checkbox"> {{dialog.done}}</label>
     <small id="dialogPosition"></small>
     <small id="dialogError" role="alert"></small>
     <div class="actions">

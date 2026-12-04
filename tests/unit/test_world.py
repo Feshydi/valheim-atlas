@@ -12,7 +12,7 @@ from unittest import mock
 
 from atlas.storage import LOCK_FILE, MAX_FILE, write_bytes
 from atlas.world import HISTORY_LIMIT, Conflict, NotFound, Snapshot, World, Worlds, world_name
-from tests.helpers import AMBER, BAD_WORLD_NAMES, DRAWN_ISLAND, MARKER, ROOT, TempDirCase, WorldCase, dataset, kinds_doc, markers_doc, tree
+from tests.helpers import AMBER, BAD_WORLD_NAMES, DRAWN_ISLAND, ROOT, TempDirCase, WorldCase, dataset, kinds_doc, tree
 
 # A valid dataset nobody would write this way: undo has to bring back these very bytes.
 HAND_WRITTEN = (b'\xef\xbb\xbf{\r\n\t"islands": [],\t"bounds":[0,0,1.0,1e0]  ,\r\n'
@@ -26,14 +26,13 @@ RESERVED = dataset(file='../../escape.json', state='deleted', deleted=True, worl
 
 
 def changes():
-    """One valid change of every kind for a world that holds dataset() and MARKER and has a step to undo and one to redo."""
+    """One valid change of every kind for a world that holds dataset() and has a step to undo and one to redo."""
     return {'area': {'area': dataset(name='Mine')}, 'new_area': {'name': 'New'}, 'delete_area': {'id': 'd'},
-            'marker': {'marker': MARKER}, 'delete_marker': {'id': 'm_1'}, 'new_kind': {'label': 'Amber', 'icon': '🟡'}, 'undo': {}, 'redo': {}}
+            'new_kind': {'label': 'Amber', 'icon': '🟡'}, 'undo': {}, 'redo': {}}
 
 
 # What can happen to a world between the moment a page read it and the moment the page saves.
 ELSEWHERE = {
-    'a marker saved by another page': lambda t: t.change('marker', marker={**MARKER, 'label': 'Theirs'}),
     'a kind added by another page': lambda t: t.change('new_kind', label='Guck', icon='🟢'),
     'an area saved by another page': lambda t: t.change('area', area=dataset(name='Theirs')),
     'an area added by another page': lambda t: t.change('new_area', name='Theirs'),
@@ -41,7 +40,6 @@ ELSEWHERE = {
     'a dataset edited by hand': lambda t: t.put('01.json', dataset(notes='by hand')),
     'a dataset added by hand': lambda t: t.put('02.json', dataset(id='second')),
     'a dataset renamed by hand': lambda t: (t.tmp / '01.json').rename(t.tmp / '1.json'),
-    'markers edited by hand': lambda t: t.put('markers.json', markers_doc({**MARKER, 'label': 'By hand'})),
     'kinds edited by hand': lambda t: t.put('kinds.json', kinds_doc()),
 }
 
@@ -50,29 +48,28 @@ class ReadTest(WorldCase):
     def test_empty_folder_is_an_empty_world(self):
         self.put('notes.txt', 'not a dataset')
         snapshot = self.world.read()
-        self.assertEqual(snapshot, Snapshot([], [], {}, snapshot.revision, 0, 0))
+        self.assertEqual(snapshot, Snapshot([], {}, snapshot.revision, 0, 0))
         self.assertRegex(snapshot.revision, r'^[0-9a-f]{16}$')
 
-    def test_every_json_file_but_the_two_fixed_ones_is_a_dataset_in_natural_order(self):
+    def test_every_json_file_but_the_kinds_is_a_dataset_in_natural_order(self):
         for number in (10, 2, 1):
             self.put(f'area_{number}.json', dataset(id=f'area_{number}'))  # the same island and marker ids are fine
         self.put('01_first.json', dataset(id='first'))
         (self.tmp / 'bom.json').write_text(json.dumps(dataset(id='bom')), encoding='utf-8-sig')
-        self.put('markers.json', markers_doc(MARKER))
+        self.put('markers.json', dataset(id='markers'))  # a name like any other
         self.put('kinds.json', kinds_doc({'custom_1': [' Amber ', '🟡']}))
         snapshot = self.world.read()
-        self.assertEqual([d['id'] for d in snapshot.datasets], ['first', 'area_1', 'area_2', 'area_10', 'bom'])
+        self.assertEqual([d['id'] for d in snapshot.datasets], ['first', 'area_1', 'area_2', 'area_10', 'bom', 'markers'])
         self.assertEqual(snapshot.datasets[0], dataset(id='first'))
-        self.assertEqual((snapshot.markers, snapshot.kinds, snapshot.undo, snapshot.redo), ([MARKER], AMBER, 0, 0))
+        self.assertEqual((snapshot.kinds, snapshot.undo, snapshot.redo), (AMBER, 0, 0))
 
-    def test_the_fixed_files_are_never_datasets_whatever_their_case(self):
-        self.put('Markers.json', markers_doc(MARKER))
+    def test_the_kinds_file_is_never_a_dataset_whatever_its_case(self):
         self.put('KINDS.JSON', kinds_doc())
         self.assertEqual(self.world.read().datasets, [])
-        self.change('marker', marker={**MARKER, 'label': 'Saved'})
+        self.change('new_kind', label='Guck', icon='🟢')
         snapshot = self.world.read()
-        self.assertEqual((snapshot.datasets, snapshot.markers), ([], [{**MARKER, 'label': 'Saved'}]))
-        self.assertEqual(sorted(self.files()), ['KINDS.JSON', 'Markers.json'])
+        self.assertEqual((snapshot.datasets, snapshot.kinds), ([], {**AMBER, 'custom_2': ['Guck', '🟢']}))
+        self.assertEqual(sorted(self.files()), ['KINDS.JSON'])
 
     def test_revision_follows_the_names_and_bytes_of_every_json_file(self):
         self.put('a.json', dataset())
@@ -82,12 +79,9 @@ class ReadTest(WorldCase):
             lambda: self.put('a.json', dataset(notes='changed')),
             lambda: self.put('a.json', json.dumps(dataset(notes='changed')) + ' '),
             lambda: (self.tmp / 'a.json').rename(self.tmp / 'b.json'),
-            lambda: self.put('markers.json', markers_doc()),
-            lambda: self.put('markers.json', markers_doc(MARKER)),
             lambda: self.put('kinds.json', kinds_doc()),
             lambda: self.put('broken.json', '{broken'),
             lambda: self.put('broken.json', dataset(id='mended')),
-            lambda: self.change('delete_marker', id='m_1'),
             lambda: self.change('new_kind', label='Guck', icon='🟢'),
             lambda: self.change('area', area=dataset(name='changed')),
         ]
@@ -110,9 +104,22 @@ class ReadTest(WorldCase):
             seen.append(self.world.stamp()[0])
         self.assertEqual(len(set(seen)), len(seen))
 
+    def test_a_second_write_in_the_same_tick_of_the_clock_is_noticed(self):
+        self.put('a.json', dataset(notes='0000'))
+        tick = (self.tmp / 'a.json').stat().st_mtime_ns
+        with mock.patch('atlas.world.time.time_ns', return_value=tick):  # looked at in the very tick it was written
+            first = self.world.stamp()[0]
+        self.put('a.json', dataset(notes='0001'))
+        os.utime(self.tmp / 'a.json', ns=(tick, tick))  # same size, same time of change: only the bytes differ
+        self.assertNotEqual(self.world.stamp()[0], first)
+
     def test_asking_for_the_revision_reads_only_files_that_changed(self):
+        def settled(name):  # changed long enough ago for its time of change to be trusted
+            os.utime(self.tmp / name, ns=(0, 1_000_000_000_000_000_000))
+
         for name in ('a.json', 'b.json', 'markers.json'):
             self.put(name, dataset(id=name))
+            settled(name)
         with mock.patch.object(Path, 'read_bytes', autospec=True, side_effect=Path.read_bytes) as read_bytes:
             first = self.world.stamp()
             self.assertEqual(read_bytes.call_count, 3)
@@ -122,6 +129,13 @@ class ReadTest(WorldCase):
             self.put('b.json', dataset(id='b', notes='longer now'))
             self.assertNotEqual(self.world.stamp(), first)
             self.assertEqual([call.args[0].name for call in read_bytes.call_args_list], ['b.json'])
+            read_bytes.reset_mock()
+            self.world.stamp()  # just changed: read again, in case a second write shares its time of change
+            settled('b.json')
+            self.world.stamp()
+            read_bytes.reset_mock()
+            self.world.stamp()
+            read_bytes.assert_not_called()
 
     def test_our_own_writes_always_change_the_revision(self):
         def unnoticeable(path, data):
@@ -143,7 +157,7 @@ class ReadTest(WorldCase):
 
     def test_a_file_too_large_to_be_a_document_is_never_read(self):
         self.put('01.json', dataset())
-        for name in ('big.json', 'markers.json'):
+        for name in ('big.json', 'kinds.json'):
             self.put(name, b' ' * MAX_FILE + b'{}')
             before = self.files()
             with mock.patch.object(Path, 'read_bytes', autospec=True, side_effect=Path.read_bytes) as read_bytes:
@@ -192,13 +206,7 @@ class ReadTest(WorldCase):
             ('bad.json', dataset(id='b', islands=None), '"islands" must be a list'),
             ('Ёж (2) bad.json', dataset(id='b', origin=[1e9, 0]), 'Invalid number'),
             ('zz.json', dataset(), 'Duplicate dataset id: d'),
-            ('markers.json', '{broken', 'Expecting'),
-            ('markers.json', '[]', '(Missing|Unsupported)'),
-            ('markers.json', {'schema_version': 2, 'markers': []}, '(Missing|Unsupported)'),
-            ('markers.json', {'schema_version': 1}, '(Missing|Unsupported)'),
-            ('markers.json', {'schema_version': 1, 'markers': {}}, 'Invalid list of markers'),
-            ('markers.json', markers_doc({**MARKER, 'kind': 'Nope!'}), 'Invalid marker kind'),
-            ('markers.json', markers_doc(MARKER, MARKER), 'Duplicate marker id'),
+            ('markers.json', {'schema_version': 1, 'markers': []}, 'Missing "id"'),  # no longer a file of its own
             ('kinds.json', '{broken', 'Expecting'),
             ('kinds.json', '[]', '(Missing|Unsupported)'),
             ('kinds.json', {'schema_version': 1, 'kinds': []}, 'Invalid table of marker kinds'),
@@ -226,12 +234,11 @@ class ReadTest(WorldCase):
 
 class ChangeTest(WorldCase):
     def fresh(self):
-        """The world holding dataset() and MARKER, with one step to undo and one to redo; returns its revision."""
+        """The world holding dataset(), with one step to undo and one to redo; returns its revision."""
         for file in self.tmp.iterdir():
             file.unlink()
         self.world = World(self.tmp)
         self.put('01.json', dataset())
-        self.put('markers.json', markers_doc(MARKER))
         self.change('area', area=dataset(name='v1'))
         self.change('area', area=dataset(name='v2'))
         self.change('undo')
@@ -279,7 +286,7 @@ class ChangeTest(WorldCase):
         (self.tmp / LOCK_FILE).unlink()
         (self.tmp / LOCK_FILE).mkdir()
         before = (self.files(), self.world.stamp())
-        for op, payload in (('area', {'area': dataset(name='v2')}), ('undo', {}), ('marker', {'marker': MARKER})):
+        for op, payload in (('area', {'area': dataset(name='v2')}), ('undo', {}), ('new_kind', {'label': 'Amber', 'icon': '🟡'})):
             with self.assertRaises(OSError, msg=op):
                 self.world.change(before[1][0], op, payload)
         self.assertEqual((self.files(), self.world.stamp()), before)
@@ -287,61 +294,55 @@ class ChangeTest(WorldCase):
     def test_deleting_removes_the_file_of_that_area_only(self):
         self.put('odd.json', dataset(id='../escape'))  # an id is never a path
         self.put('01.json', dataset())
-        self.put('markers.json', markers_doc(MARKER))
+        self.put('kinds.json', kinds_doc())
         self.assertEqual(self.change('delete_area', id='../escape'), {})
-        self.assertEqual(sorted(self.files()), ['01.json', 'markers.json'])
+        self.assertEqual(sorted(self.files()), ['01.json', 'kinds.json'])
         self.assertEqual(self.change('delete_area', id='d'), {})
-        self.assertEqual(sorted(self.files()), ['markers.json'])
+        self.assertEqual(sorted(self.files()), ['kinds.json'])
 
-    def test_a_marker_is_saved_in_its_own_place_or_after_the_others(self):
-        first = {**MARKER, 'label': ' Jötunn ', 'note': {'kept': [None]}, 'file': 'x', 'deleted': True}
-        second, third = {**MARKER, 'id': 'm_2', 'done': True}, {**MARKER, 'id': 'm_3'}
-        sent = copy.deepcopy(first)
-        self.assertEqual(self.change('marker', marker=sent), {})
-        self.assertEqual(sent, first)
-        self.assertEqual(sorted(self.files()), ['markers.json'])
-        self.assertIn('Jötunn', (self.tmp / 'markers.json').read_text(encoding='utf-8'))  # non-ASCII is not \u-escaped
-        self.change('marker', marker=second)
-        self.change('marker', marker=third)
-        moved = {**MARKER, 'id': 'm_2', 'position': [7, 8], 'label': 'Moved', 'extra': [1]}
-        self.change('marker', marker=moved)
-        self.assertEqual(self.world.read().markers, [first, moved, third])
-        self.assertEqual(json.loads((self.tmp / 'markers.json').read_text(encoding='utf-8')), markers_doc(first, moved, third))
+    def test_a_marker_moved_to_an_island_of_another_area_changes_both_areas_at_once(self):
+        self.put('01.json', dataset())
+        self.put('02.json', dataset(id='e', islands=[DRAWN_ISLAND]))
+        before = self.files()
+        source, target = dataset(), dataset(id='e', islands=[copy.deepcopy(DRAWN_ISLAND)])
+        target['islands'][0]['markers'] = [{**source['islands'][0]['markers'].pop(0), 'position': [5, 5]}]
+        self.assertEqual(self.change('area', area=target, also=source), {})
+        self.assertEqual(self.world.read().datasets, [source, target])
+        self.assertEqual(self.world.stamp()[1:], (1, 0))  # one step to undo
+        after = self.files()
+        self.change('undo')
+        self.assertEqual(self.files(), before)
+        self.change('redo')
+        self.assertEqual(self.files(), after)
 
-    def test_deleting_a_marker_removes_that_one_and_asking_again_is_fine(self):
-        self.put('markers.json', markers_doc(MARKER, {**MARKER, 'id': 'm_2'}, {**MARKER, 'id': 'm_3'}))
-        for _ in range(2):
-            self.assertEqual(self.change('delete_marker', id='m_2'), {})
-            self.assertEqual([m['id'] for m in self.world.read().markers], ['m_1', 'm_3'])
-        revision = self.world.stamp()[0]
-        for gone in ('nobody', 'M_1'):
-            self.change('delete_marker', id=gone)
-        self.assertEqual(self.world.stamp()[0], revision)  # nothing was there, so nothing is written
-        for bad in (None, ['m_1'], '', 5):
-            with self.assertRaises(ValueError, msg=bad):
-                self.change('delete_marker', id=bad)
-        with self.assertRaises(ValueError):
-            self.change('delete_marker')
-        self.assertEqual([m['id'] for m in self.world.read().markers], ['m_1', 'm_3'])
-        self.change('delete_marker', id='m_1')
-        self.change('delete_marker', id='m_3')
-        self.assertEqual(self.world.read().markers, [])
+    def test_a_change_of_two_areas_that_cannot_be_written_whole_leaves_both_as_they_were(self):
+        self.put('01.json', dataset())
+        self.put('02.json', dataset(id='e', islands=[DRAWN_ISLAND]))
+        self.change('area', area=dataset(name='renamed'))
+        before = self.files()
+        source, target = dataset(name='renamed'), dataset(id='e', islands=[copy.deepcopy(DRAWN_ISLAND)])
+        target['islands'][0]['markers'] = [source['islands'][0]['markers'].pop(0)]
+        real, calls = write_bytes, []
 
-    def test_a_folder_where_a_fixed_file_should_be_is_a_problem_of_the_world(self):
-        for name in ('markers.json', 'kinds.json'):
-            (self.tmp / name).mkdir()
-            with self.assertRaisesRegex(ValueError, f'^{name}: A folder, where the file should be$'):
-                self.world.read()
-            (self.tmp / name).rmdir()
+        def second_fails(path, data):  # the second file is locked, say by an antivirus
+            calls.append(path.name)
+            if len(calls) == 2:
+                raise PermissionError(13, 'Permission denied', str(path))
+            real(path, data)
 
-    def test_saving_keeps_whatever_else_the_fixed_files_hold(self):
-        self.put('markers.json', {**markers_doc(MARKER), 'note': 'mine', 'nested': {'a': [1, None]}})
+        with mock.patch('atlas.world.write_bytes', side_effect=second_fails), self.assertRaises(PermissionError):
+            self.change('area', area=target, also=source)
+        self.assertEqual(self.files(), before)
+        self.assertEqual(self.world.stamp()[1:], (1, 0))  # the change before is still the one to undo
+
+    def test_a_folder_where_the_kinds_file_should_be_is_a_problem_of_the_world(self):
+        (self.tmp / 'kinds.json').mkdir()
+        with self.assertRaisesRegex(ValueError, '^kinds.json: A folder, where the file should be$'):
+            self.world.read()
+
+    def test_saving_keeps_whatever_else_the_kinds_file_holds(self):
         self.put('kinds.json', {'by_hand': True, **kinds_doc()})
-        self.change('marker', marker={**MARKER, 'label': 'Saved'})
         self.change('new_kind', label='Guck', icon='🟢')
-        self.change('delete_marker', id='m_1')
-        self.assertEqual(json.loads((self.tmp / 'markers.json').read_text(encoding='utf-8')),
-                         {**markers_doc(), 'note': 'mine', 'nested': {'a': [1, None]}})
         self.assertEqual(json.loads((self.tmp / 'kinds.json').read_text(encoding='utf-8')),
                          {'by_hand': True, **kinds_doc({**AMBER, 'custom_2': ['Guck', '🟢']})})
 
@@ -350,20 +351,18 @@ class ChangeTest(WorldCase):
         self.assertEqual(self.world.read().kinds, AMBER)
         self.put('kinds.json', kinds_doc({'custom_2': ['Guck', '🟢']}))  # custom_1 was removed by hand
         self.assertEqual(self.change('new_kind', label='Tar', icon='🛢️'), {'kind': 'custom_3'})
-        self.put('markers.json', markers_doc({**MARKER, 'kind': 'custom_7'}))
-        self.assertEqual(self.change('new_kind', label='Sap', icon='💧'), {'kind': 'custom_8'})
         area = dataset()
         area['islands'][0]['markers'][0]['kind'] = 'custom_0011'
         self.put('01.json', area)
         self.assertEqual(self.change('new_kind', label='Flint', icon='🔺'), {'kind': 'custom_12'})
         self.assertEqual(self.world.read().kinds, {'custom_2': ['Guck', '🟢'], 'custom_3': ['Tar', '🛢️'],
-                                                   'custom_8': ['Sap', '💧'], 'custom_12': ['Flint', '🔺']})
+                                                   'custom_12': ['Flint', '🔺']})
 
     def test_invalid_changes_are_refused_and_change_nothing(self):
         island = DRAWN_ISLAND
         cases = [(op, {}) for op in ('drop', 'AREA', 'area ', '', '_save_area', 'read', '__init__', None, 5, True, ['area'], {'area': 1},
-                                     'markers', 'kinds')]
-        cases += [(op, payload) for op in ('area', 'new_area', 'marker', 'undo') for payload in (None, [], ['name'], 'New', 5)]
+                                     'markers', 'kinds', 'marker', 'delete_marker')]
+        cases += [(op, payload) for op in ('area', 'new_area', 'undo') for payload in (None, [], ['name'], 'New', 5)]
         cases += [('area', payload) for payload in (
             {}, {'area': None}, {'area': []}, {'area': 'd'}, {'area': {}}, {'area': {'id': 'd'}},
             {'area': dataset(id='nobody')}, {'area': dataset(id='../01')}, {'area': dataset(id='01.json')},
@@ -372,18 +371,16 @@ class ChangeTest(WorldCase):
             {'area': dataset(islands=None)}, {'area': dataset(islands=[island, island])},
             {'area': dataset(islands=[{**island, 'biome': 'lava'}])}, {'area': dataset(islands=[{**island, 'outline': '<script>'}])},
             {'area': dataset(islands=[{**island, 'name': ''}])}, {'area': dataset(islands=[{**island, 'regions': ['text']}])},
-            {'area': dataset(schema_version=2)}, {'id': 'd', 'deleted': True}, {'area': {'id': 'd', 'deleted': True}})]
+            {'area': dataset(schema_version=2)}, {'id': 'd', 'deleted': True}, {'area': {'id': 'd', 'deleted': True}},
+            {'area': dataset(islands=[{**island, 'markers': [{'id': 'm', 'kind': 'poi', 'label': 'x', 'position': [0, 0], 'done': 1}]}])},
+            {'area': dataset(), 'also': dataset()}, {'area': dataset(), 'also': None}, {'area': dataset(), 'also': dataset(id='nobody')},
+            {'area': dataset(id='nobody'), 'also': dataset()}, {'area': dataset(), 'also': dataset(id='e', bounds=None)})]
         cases += [('new_area', payload) for payload in ({}, {'name': ''}, {'name': '  '}, {'name': 'x' * 121}, {'name': None}, {'name': 5}, {'name': ['North']})]
         cases += [('delete_area', payload) for payload in ({}, {'id': None}, {'id': 'nobody'}, {'id': '01'}, {'id': '01.json'}, {'id': '../world'},
                                                            {'id': 'D'}, {'id': ['d']}, {'id': {'id': 'd'}}, {'area': dataset()})]
-        cases += [('marker', payload) for payload in ({}, {'marker': None}, {'marker': []}, {'marker': [MARKER]}, {'marker': 'm_1'},
-                                                      {'markers': [MARKER]}, {'marker': {**MARKER, 'label': ''}}, {'marker': {**MARKER, 'id': '../m'}},
-                                                      {'marker': {**MARKER, 'kind': 'Nope!'}}, {'marker': {**MARKER, 'done': 'yes'}},
-                                                      {'marker': {key: value for key, value in MARKER.items() if key != 'id'}})]
         cases += [('new_kind', payload) for payload in ({}, {'label': 'Amber'}, {'icon': '🟡'}, {'label': '', 'icon': '🟡'}, {'label': 'x' * 41, 'icon': '🟡'},
                                                         {'label': 'Amber', 'icon': 'x' * 9}, {'label': 5, 'icon': '🟡'}, {'label': ['Amber'], 'icon': None})]
         base = self.fresh()
-        self.put('markers.json', markers_doc(MARKER))
         self.put('kinds.json', kinds_doc())
         self.assertEqual(self.world.stamp()[1:], (0, 0))  # the files were put there by hand
         self.change('area', area=dataset(name='v3'))
@@ -418,8 +415,7 @@ class ChangeTest(WorldCase):
         self.assertEqual((self.files(), self.world.stamp()), before)
 
     def test_each_change_made_against_the_current_world_is_saved_and_can_be_read(self):
-        expected = {'area': {}, 'new_area': {'area': 'area_1'}, 'delete_area': {}, 'marker': {}, 'delete_marker': {},
-                    'new_kind': {'kind': 'custom_1'}, 'undo': {}, 'redo': {}}
+        expected = {'area': {}, 'new_area': {'area': 'area_1'}, 'delete_area': {}, 'new_kind': {'kind': 'custom_1'}, 'undo': {}, 'redo': {}}
         for op, payload in changes().items():
             base = self.fresh()
             before = self.files()
@@ -444,21 +440,18 @@ class ChangeTest(WorldCase):
                 islands=[{**DRAWN_ISLAND, 'name': ' Остров ', 'extra': True,
                           'regions': [{'biome': 'swamp', 'path': 'M0 0Z', 'peaks': [], 'extra': {}}],
                           'markers': [{'id': ' m ', 'kind': 'kind_nobody_knows', 'label': ' padded ', 'position': [0, -0.5],
-                                       'done': 'not checked here', 'extra': []}]}]),
+                                       'done': True, 'extra': []}]}]),
             'reserved.json': dataset(**{**RESERVED, 'id': 'reserved'}),
-            'markers.json': markers_doc({**MARKER, 'label': ' padded ', 'extra': {'kept': [None]}}, {**MARKER, 'id': 'm_2', 'kind': 'kind_nobody_knows'}),
             'kinds.json': kinds_doc(),
         }
         for name, content in readable.items():
             self.put(name, content)
         before = self.world.read()
-        self.assertEqual(len(before.datasets), len(readable) - 2)
+        self.assertEqual(len(before.datasets), len(readable) - 1)
         for area in before.datasets:
             self.assertEqual(self.change('area', area=copy.deepcopy(area)), {}, area['id'])
-        for marker in before.markers:
-            self.change('marker', marker=copy.deepcopy(marker))
         after = self.world.read()
-        self.assertEqual(json.dumps(after[:3]), json.dumps(before[:3]))  # as text: key order and 1 against 1.0 count too
+        self.assertEqual(json.dumps(after[:2]), json.dumps(before[:2]))  # as text: key order and 1 against 1.0 count too
         self.assertEqual(sorted(self.files()), sorted(readable))
 
     def test_whatever_a_change_writes_can_be_read(self):
@@ -468,7 +461,6 @@ class ChangeTest(WorldCase):
             ('new_area', {'name': odd}),
             ('area', {'area': {**MINIMAL, 'id': 'area_1', 'name': odd, odd: [odd, {odd: None}], 'float': 1e-7}}),
             ('area', {'area': dataset(islands=[{**DRAWN_ISLAND, 'name': odd, 'markers': [{'id': odd, 'kind': 'x' * 40, 'label': odd, 'position': [-1e8, 1e8]}]}])}),
-            ('marker', {'marker': {**MARKER, 'label': odd, odd: odd}}),
             ('new_kind', {'label': odd[:40], 'icon': '👨‍👩‍👧'}),
             ('delete_area', {'id': 'd'}),
             ('undo', {}), ('undo', {}), ('redo', {}), ('new_area', {'name': 'x'}),
@@ -478,17 +470,17 @@ class ChangeTest(WorldCase):
             for name, data in self.files().items():
                 json.loads(data.decode('utf-8'))
                 self.assertTrue(name.endswith('.json'), name)  # and no temporary file is left behind
-            self.assertEqual(World(self.tmp).read()[:3], self.world.read()[:3], op)
+            self.assertEqual(World(self.tmp).read()[:2], self.world.read()[:2], op)
         snapshot = self.world.read()
         self.assertEqual([d['id'] for d in snapshot.datasets], ['d', 'area_1', 'area_2'])
-        self.assertEqual((snapshot.datasets[1][odd], snapshot.markers[0][odd], snapshot.kinds), ([odd, {odd: None}], odd, {'custom_1': [odd[:40], '👨‍👩‍👧']}))
+        self.assertEqual((snapshot.datasets[1][odd], snapshot.kinds), ([odd, {odd: None}], {'custom_1': [odd[:40], '👨‍👩‍👧']}))
 
     def test_no_field_of_a_document_means_anything_to_the_atlas(self):
         self.put('01.json', dataset())
         sent = copy.deepcopy(RESERVED)
         # The whole request reaches the change, so fields of other changes may lie next to the area as well.
         request = {'world': 'Other', 'base': 'x', 'op': 'delete_area', 'area': sent, 'id': 'd', 'deleted': True, 'name': 'New',
-                   'markers': [MARKER], 'label': 'Amber', 'icon': '🟡', 'file': 'markers.json'}
+                   'markers': [{'id': 'm_1'}], 'label': 'Amber', 'icon': '🟡', 'file': 'kinds.json'}
         self.assertEqual(self.world.change(self.world.stamp()[0], 'area', request)[0], {})
         self.assertEqual(sent, RESERVED)
         self.assertEqual(sorted(self.files()), ['01.json'])
@@ -540,16 +532,12 @@ class HistoryTest(WorldCase):
             self.change('undo')
         self.assertEqual(self.world.read()[:1] + self.world.stamp()[1:], ([dataset()], 0, 1))
 
-    def test_history_covers_the_map_and_not_markers_or_kinds(self):
+    def test_history_covers_the_map_and_not_kinds(self):
         self.put('01.json', dataset())
-        self.put('markers.json', markers_doc())
         original = self.files()['01.json']
         self.change('area', area=dataset(name='v1'))
         self.change('area', area=dataset(name='v2'))
         self.change('undo')
-        self.change('marker', marker=MARKER)
-        self.change('marker', marker={**MARKER, 'id': 'm_2'})
-        self.change('delete_marker', id='m_2')
         self.change('new_kind', label='Amber', icon='🟡')
         self.assertEqual(self.world.stamp()[1:], (1, 1))
         kept = {name: data for name, data in self.files().items() if name != '01.json'}
@@ -558,7 +546,7 @@ class HistoryTest(WorldCase):
         self.change('undo')
         self.change('undo')
         self.assertEqual(self.files(), {**kept, '01.json': original})
-        self.assertEqual((self.world.read().markers, self.world.read().kinds), ([MARKER], AMBER))
+        self.assertEqual(self.world.read().kinds, AMBER)
 
     def test_a_new_change_drops_what_was_undone(self):
         self.put('01.json', dataset())
@@ -577,7 +565,7 @@ class HistoryTest(WorldCase):
     def test_history_is_voided_by_changes_made_outside(self):
         outside = {name: edit for name, edit in ELSEWHERE.items() if 'by hand' in name}
         outside['a dataset removed by hand'] = lambda t: (t.tmp / '01.json').unlink()
-        self.assertEqual(len(outside), 6)
+        self.assertEqual(len(outside), 5)
         for what, edit in outside.items():
             for file in self.tmp.iterdir():
                 file.unlink()
@@ -588,7 +576,7 @@ class HistoryTest(WorldCase):
             self.assertEqual(self.world.stamp()[1:], (1, 1), what)
             edit(self)
             by_hand = self.files()
-            self.assertEqual((self.world.stamp()[1:], self.world.read()[4:]), ((0, 0), (0, 0)), what)
+            self.assertEqual((self.world.stamp()[1:], self.world.read()[3:]), ((0, 0), (0, 0)), what)
             for op in ('undo', 'redo'):
                 with self.assertRaisesRegex(ValueError, f'Nothing to {op}', msg=what):
                     self.change(op)
@@ -635,7 +623,7 @@ class WorldsTest(TempDirCase):
         self.assertFalse(self.root.exists())
         self.assertEqual(self.worlds.create('My world'), 'My world')
         self.assertEqual((self.worlds.names(), self.listing()), (['My world'], ['My world']))
-        self.assertEqual(self.worlds.get('My world').read()[:3], ([], [], {}))
+        self.assertEqual(self.worlds.get('My world').read()[:2], ([], {}))
         self.assertEqual(self.worlds.default(), 'My world')
 
     def test_worlds_are_the_plain_folders_in_natural_order(self):
@@ -671,12 +659,10 @@ class WorldsTest(TempDirCase):
         lineups = {
             'Same area': lambda n: [('area', {'area': dataset(name=f'writer {n}')})],
             'Mixed': lambda n: [('area', {'area': dataset(name=f'writer {n}')}), ('new_area', {'name': f'writer {n}'}),
-                                ('marker', {'marker': {**MARKER, 'label': f'writer {n}'}}), ('delete_marker', {'id': 'm_1'}),
                                 ('new_kind', {'label': f'writer {n}', 'icon': '🟡'}), ('delete_area', {'id': 'd'})],
         }
         for name, make in lineups.items():
             self.put(f'worlds/{name}/01.json', dataset())
-            self.put(f'worlds/{name}/markers.json', markers_doc(MARKER))
             base = self.worlds.get(name).stamp()[0]
             start = threading.Barrier(racers)
 
@@ -716,13 +702,12 @@ class WorldsTest(TempDirCase):
 
     def test_rename_moves_the_folder_with_all_it_holds(self):
         self.put('worlds/North/01.json', dataset())
-        self.put('worlds/North/markers.json', markers_doc(MARKER))
         self.put('worlds/South/-odd+name.json', HAND_WRITTEN)
         north = tree(self.root / 'North')
         self.worlds.get('North')  # a world in use is renamed just as well
         self.assertEqual(self.worlds.rename('north', 'Far North'), 'Far North')
         self.assertEqual((self.worlds.names(), tree(self.root / 'Far North')), (['Far North', 'South'], north))
-        self.assertEqual(self.worlds.get('Far North').read().markers, [MARKER])
+        self.assertEqual(self.worlds.get('Far North').read().datasets, [dataset()])
         with self.assertRaises(NotFound):
             self.worlds.get('North')
         self.assertEqual(self.worlds.rename('Far North', 'far north'), 'far north')  # the case alone may change
@@ -743,7 +728,7 @@ class WorldsTest(TempDirCase):
     def test_delete_moves_the_world_to_the_trash_and_destroys_nothing(self):
         self.put('worlds/North/01.json', dataset())
         self.put('worlds/South/-odd+name.json', HAND_WRITTEN)
-        self.put('worlds/South/markers.json', markers_doc(MARKER))
+        self.put('worlds/South/kinds.json', kinds_doc())
         south = tree(self.root / 'South')
         self.worlds.get('South')
         with self.assertRaises(NotFound):
@@ -763,7 +748,7 @@ class WorldsTest(TempDirCase):
             self.worlds.delete('North')
         self.assertEqual(tree(self.root), before)
         self.assertEqual(self.worlds.create('South'), 'South')  # the name is free again, and the world is a new one
-        self.assertEqual(self.worlds.get('South').read()[:3], ([], [], {}))
+        self.assertEqual(self.worlds.get('South').read()[:2], ([], {}))
 
     def test_rename_keeps_the_world_and_its_history(self):
         self.put('worlds/North/01.json', dataset())

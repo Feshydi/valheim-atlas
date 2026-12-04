@@ -7,7 +7,7 @@ from unittest import mock
 
 import map as cli
 from atlas.i18n import words
-from tests.helpers import AMBER, MARKER, ROOT, TempDirCase, dataset, kinds_doc, markers_doc, page_config, tree
+from tests.helpers import AMBER, ROOT, TempDirCase, dataset, kinds_doc, page_config, tree
 
 
 class CliTest(TempDirCase):
@@ -55,15 +55,15 @@ class CliTest(TempDirCase):
 
     def test_export_is_a_page_that_stands_alone(self):
         self.put('worlds/South/01.json', dataset(id='south'))
-        self.put('worlds/South/markers.json', markers_doc(MARKER))
         self.put('worlds/South/kinds.json', kinds_doc())
         target = self.tmp / 'out.html'
         self.assertEqual(self.run_cli('--export', str(target), '--world', 'south').strip(), str(target.resolve()))
         config = page_config(target.read_text(encoding='utf-8'))
         shown = config['scene']
-        self.assertEqual((config['live'], shown['world'], shown['markers'], shown['customKinds'], shown['areas'], shown['count']),
-                         (False, 'South', [MARKER], AMBER, [], 1))
+        self.assertEqual((config['live'], shown['world'], shown['customKinds'], shown['areas'], shown['count']),
+                         (False, 'South', AMBER, [], 1))
         self.assertIn('<g data-dataset="south"', shown['land'])
+        self.assertIn('data-marker="h"', shown['pins'])  # the markers are drawn, only the datasets are left out
         with self.assertRaisesRegex(SystemExit, '^Data error: No such world: Gone$'):
             self.run_cli('--export', str(self.tmp / 'gone.html'), '--world', 'Gone')
         self.assertFalse((self.tmp / 'gone.html').exists())

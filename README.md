@@ -18,9 +18,9 @@ To update, replace the exe with the new one. Your maps are kept in `%APPDATA%\Va
 
 ## Language and theme
 
-The atlas is in English and Russian. It starts in the language of your system; to change it, open "World" and pick one under "Language". Missing your language? You can [add it](#languages).
+The atlas is in English and Russian. It starts in the language of your system; to change it, press the gear (settings) at the end of the toolbar and pick one under "Language". Missing your language? You can [add it](#languages).
 
-There are three themes: light, dark and old parchment. Pick one under "Theme" in the same panel.
+There are three themes: light, dark and old parchment. Pick one under "Theme" in the same settings.
 
 ## Worlds
 
@@ -37,36 +37,37 @@ A world can be open in several windows at once: changes show up in all of them.
 
 ## Moving around
 
+The buttons for the map are in a column on the right, under the compass.
+
 - **Zoom:** the mouse wheel, the `+` and `−` buttons, or the same keys.
 - **Pan:** drag with the left button, or use the arrow keys.
-- **Whole map:** the "Whole map" button or the `0` key.
-- **Home:** centres the map on the "Base" marker placed with the Marker drawing tool.
-- **Markers:** shows or hides all markers; **Filters** shows or hides them by kind and can hide the completed ones.
+- **Whole map** (the frame): shows the whole map; the `0` key does the same.
+- **Home** (the house): centres the map on the first "Base" marker.
+- **Filters:** show or hide markers, all at once or by kind, and hide the completed ones.
 
-## Personal markers
+## Markers
 
-Quick notes on top of the map: a chest, a cave to clear, a place to come back to. They can be marked as done and hidden. Markers that are part of the map itself, such as portals and bosses, are placed with the Marker drawing tool.
+An icon with a caption for a place on an island: a portal, a boss, a chest, a cave to clear.
 
-- **Add:** double-click the map, or press "+ Marker" and click the spot.
+- **Add:** double-click an island.
 - **Edit or delete:** click the marker.
-- **Move:** drag it.
-- **Done:** tick "Completed / cleared" in the marker dialog.
+- **Move:** drag its icon, onto another island too; drag the caption to move only the caption.
+- **Done:** tick "Completed / cleared" in the marker dialog. The marker is crossed out, and "Hide completed" in "Filters" hides it.
 
-Markers are saved automatically.
+A marker belongs to its island: deleting the island deletes its markers. Markers are saved automatically.
 
-![A new personal marker](docs/marker.png)
+![A new marker](docs/marker.png)
 
 ## Drawing the map
 
-The "Draw" button opens the drawing tools.
+The "Edit" button opens the tools for drawing the map.
 
 - **Area:** a group of islands, such as one archipelago. Create one before your first island: press "New" at the top of the panel. New islands go into the area selected there.
 - **Island:** pick a biome, type a name if you like, then click along the coastline. Finish with Enter, the "Finish" button, or a click on the first point. The outline is smoothed automatically.
 - **Region:** a patch of another biome inside an island. Click inside the island and outline the patch; whatever goes past the coast is cut off. A Mountains region gets snowy peaks by itself.
-- **Marker:** an icon with a caption, drawn on the map itself. Click an island to place one, or a marker to change or delete it. Drag the icon to move the marker, or the caption to move only the caption.
 - **Edit:** click an island or a region. Drag a point to move it, click next to the outline to add one, right-click a point to remove it. The biome and the name can be changed here too. Enter saves.
-- **Erase:** click a region to delete it, or an island to delete it with everything on it.
-- **Undo / Redo:** Ctrl+Z and Ctrl+Y, or the buttons. While you draw they undo points; otherwise, changes to the map. Personal markers are not undone.
+- **Erase:** click a region to delete it, or an island to delete it with its regions and markers.
+- **Undo / Redo:** Ctrl+Z and Ctrl+Y, or the buttons. While you draw they undo points; otherwise, changes to the map and its markers.
 - **Cancel:** Esc drops the outline you are drawing; press it again to put the tool away.
 
 ![Editing the outline of an island](docs/editor.png)
@@ -103,7 +104,7 @@ python map.py --app                     # a window of its own; closing it stops 
 ```
 
 - `--check` validates fields, types and identifiers. It does not judge geometry: overlapping coastlines and plausible outlines are up to you.
-- `--export` creates a standalone HTML file that opens without Python and can be shared. It has navigation and personal markers but no editor; export again after changing the world. Marker changes made in the file are kept in the browser that opened it.
+- `--export` creates a standalone HTML file that opens without Python and can be shared. It only shows the map: zoom, pan, filters and "Hide completed" work, nothing can be changed; export again after changing the world.
 
 ## Building the exe
 
@@ -111,8 +112,7 @@ python map.py --app                     # a window of its own; closing it stops 
 
 ## Inside a world folder
 
-- every `.json` file except the two below is a dataset: an area of the map, described in "Data format";
-- `markers.json` holds the personal markers;
+- every `.json` file except `kinds.json` is a dataset: an area of the map with its islands and their markers, described in "Data format";
 - `kinds.json` holds the marker kinds added to the world;
 - `.lock` is an empty file the atlas locks while it writes a change, so that only one change is written at a time, even by two copies of the atlas.
 
@@ -141,7 +141,7 @@ The command line (`--check`, errors on start) speaks English only.
 
 ## Themes
 
-Every colour of the atlas, of the page and of the map alike, comes from a theme: `atlas/themes/<id>.json`, one per theme, with its `name` in each language, its `scheme` (`light` or `dark`, for the browser's own controls) and its `colors`, each of which becomes a CSS variable. The light theme (`light.json`) is the source.
+Every colour of the atlas, of the page and of the map alike, comes from a theme, except the drawn icons of a few marker kinds, which keep their own colours like emoji: `atlas/themes/<id>.json`, one per theme, with its `name` in each language, its `scheme` (`light` or `dark`, for the browser's own controls) and its `colors`, each of which becomes a CSS variable. The light theme (`light.json`) is the source.
 
 To add a theme:
 
@@ -201,7 +201,7 @@ One file is one dataset: a group of islands sharing a coordinate origin.
 | `outline` | yes | The coastline as an SVG path. |
 | `name` | no | Tooltip; without it the `id` is shown. |
 | `regions` | no | Areas of other biomes inside the island. |
-| `markers` | no | Key locations. |
+| `markers` | no | The markers on the island. |
 
 ### Region
 
@@ -213,7 +213,7 @@ One file is one dataset: a group of islands sharing a coordinate origin.
 | `path` | yes | The outline as an SVG path. |
 | `peaks` | no | Drawn peaks: a list of `[x, y, half-width, height]`. When present, it replaces the biome's default pattern. |
 
-### Dataset marker
+### Marker
 
 | Field | Required | Meaning |
 |---|---|---|
@@ -222,6 +222,9 @@ One file is one dataset: a group of islands sharing a coordinate origin.
 | `label` | yes | Caption, up to 120 characters. |
 | `position` | yes | `[x, y]` in local coordinates. |
 | `label_offset` | no | Offset of the caption from the point, `[0, 30]` by default. Change it when captions overlap. |
+| `done` | no | `true` once the place is completed or cleared: the marker is drawn dimmed and crossed out. `false` by default. |
+
+A marker is moved to another island by moving it to that island's `markers`, in the coordinates of its dataset. Every change of a marker made in the atlas rewrites its dataset, so undo covers markers like the rest of the map; a marker dragged to an island of another area changes both datasets in one step.
 
 ### Coordinates and outlines
 
@@ -250,9 +253,9 @@ A kind is a short identifier of lowercase letters, digits and underscores. The a
 | Plants and food | `raspberries`, `blueberries`, `cloudberries`, `mushrooms`, `thistle`, `dandelion`, `carrot`, `turnip`, `onion`, `barley`, `flax`, `magecap`, `jotun_puffs`, `beehive`, `fishing` |
 | Creatures | `boar`, `deer`, `wolf`, `lox`, `hen`, `serpent` |
 
-Every kind works both for personal markers and for map markers. On the map, `home`, `spawn`, `boss`, `portal`, `trader`, `outpost` and `dock` have a drawing of their own; the others show the emoji of the kind in a circle.
+On the map, `home`, `spawn`, `boss`, `portal`, `trader`, `outpost` and `dock` have a drawing of their own; the others show the emoji of the kind in a circle.
 
-**Your own kinds.** In the marker editor choose "New kind…" at the end of the kind list, type a name and an icon (any emoji), and save the marker: the kind is added to the world and stays in the list under "Your own". The kinds are stored in `kinds.json` in the world folder as `custom_1`, `custom_2` and so on; to rename or remove one, edit that file. A number is never given twice, so markers of a removed kind never turn into another kind. An exported HTML file shows your kinds but cannot add new ones.
+**Your own kinds.** In the marker editor choose "New kind…" at the end of the kind list, type a name and an icon (any emoji), and save the marker: the kind is added to the world and stays in the list under "Your own". The kinds are stored in `kinds.json` in the world folder as `custom_1`, `custom_2` and so on; to rename or remove one, edit that file. A number is never given twice, so markers of a removed kind never turn into another kind.
 
 A kind the atlas does not know — a typo in a hand-written dataset, or a kind removed from `kinds.json` — is not an error: its markers are drawn as a plain pin.
 
@@ -271,7 +274,6 @@ atlas/
   themes/            # the themes, light.json and one file per other theme
   validation.py      # shared checks for numbers, coordinates, text, outlines
   datasets.py        # what a dataset must look like
-  markers.py         # what the list of personal markers must look like
   kinds.py           # what the table of added marker kinds must look like
   storage.py         # atomic file writing, JSON reading
   world.py           # worlds on disk: reading, revisions, the one way to change them, undo

@@ -12,6 +12,8 @@ def _validate_marker(marker, seen_ids):
     coords(marker.get('label_offset', DEFAULT_LABEL_OFFSET), 2)
     marker_kind(field(marker, 'kind'))
     text(field(marker, 'label'), Term('term.marker_label'))
+    if not isinstance(marker.get('done', False), bool):
+        raise Problem('error.done')
 
 
 def _validate_island(island, island_ids, marker_ids):

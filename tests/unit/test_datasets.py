@@ -28,6 +28,7 @@ class DatasetsTest(unittest.TestCase):
             dataset(islands=[DRAWN_ISLAND], name=' North ', notes={'kept': [None, True]}),
             dataset(id=' ../odd id ', name='x' * 120, origin=[-1e8, 1e8], bounds=[0.5, -3, 1e-9, 1e8]),
             dataset(islands=[{**island(dataset()), 'name': 'y' * 120, 'markers': [], 'regions': []}]),
+            dataset(islands=[{**DRAWN_ISLAND, 'markers': [{**marker(dataset()), 'done': True}, {**marker(dataset()), 'id': 'x', 'done': False}]}]),
         ]
         for doc in good:
             before = copy.deepcopy(doc)
@@ -160,6 +161,9 @@ class DatasetsTest(unittest.TestCase):
             ('Marker label', lambda d: marker(d).update(label=' ')),
             ('Marker label', lambda d: marker(d).update(label='x' * 121)),
             ('Marker label', lambda d: marker(d).update(label=None)),
+            ('"done" must be true or false', lambda d: marker(d).update(done='yes')),
+            ('"done" must be true or false', lambda d: marker(d).update(done=1)),
+            ('"done" must be true or false', lambda d: marker(d).update(done=None)),
         ]
         for number, (message, mutate) in enumerate(cases):
             doc = dataset()

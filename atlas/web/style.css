@@ -12,9 +12,7 @@ small { font-size: 11px; color: var(--muted); }
 #map { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; user-select: none; }
 #map.drag { cursor: grabbing; }
 #map.placing { cursor: crosshair; }
-#markerLayer .user-marker { cursor: pointer; }
-#markerLayer .user-marker:active { cursor: grabbing; }
-.marker-hit { pointer-events: all; }
+#map.live .marker { cursor: pointer; }
 #draftShape, #draftPoints { pointer-events: none; fill: none; stroke: var(--accent); vector-effect: non-scaling-stroke; }
 #draftShape { fill: color-mix(in srgb, var(--snow) 33%, transparent); stroke-width: 2; stroke-dasharray: 6 4; }
 #draftPoints { stroke-width: 9; stroke-linecap: round; }
@@ -32,15 +30,22 @@ small { font-size: 11px; color: var(--muted); }
 .legend-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; white-space: nowrap; }
 .legend-row svg { border: 1px solid color-mix(in srgb, var(--line) 53%, transparent); border-radius: 4px; flex: none; }
 .legend-row svg.icon { border-color: transparent; }
-.legend-emoji { width: 31px; text-align: center; font-size: 16px; flex: none; }
-#tools { bottom: 14px; right: 14px; display: flex; gap: 5px; flex-wrap: wrap; max-width: calc(100% - 28px); padding: 7px; }
+#tools { bottom: 14px; right: 14px; display: flex; gap: 12px; flex-wrap: wrap; max-width: calc(100% - 28px); padding: 7px; }
+#tools .group { display: flex; gap: 5px; }
+#tools .group:not(:has(button:not([hidden]))) { display: none; }
+#tools .group + .group { padding-left: 12px; border-left: 1px solid var(--soft-line); }
+#mapControls { top: 130px; right: 17px; display: flex; flex-direction: column; gap: 5px; padding: 6px; }
 #filterPanel, .side { bottom: 76px; right: 14px; max-height: 70vh; overflow: auto; min-width: 215px; }
 #filterPanel label { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 4px 0; }
+#filterPanel label.all { font-weight: 600; border-bottom: 1px solid var(--soft-line); padding-bottom: 7px; margin-bottom: 3px; }
+/* With every marker hidden, the choice of which ones waits until they are shown again. */
+#filterPanel:has(#toggle:not(:checked)) label:not(.all) { opacity: .45; pointer-events: none; }
 .panel h2 { font-size: 14px; margin: 0 0 7px; }
 .side { width: 330px; }
 .side > * { display: block; width: 100%; margin-top: 8px; }
 .side .row { display: flex; gap: 5px; }
 .side .row button { flex: 1; padding: 7px 4px; }
+.side .row button.icon { flex: none; width: 35px; height: auto; }
 .side .row select { flex: 2; min-width: 0; }
 .side label.row { align-items: center; font-size: 13px; }
 .side select, .side input {
@@ -58,10 +63,10 @@ button {
 button:hover:enabled { background: var(--button-hover); }
 button:disabled { opacity: .45; cursor: default; }
 button:focus-visible { outline: 2px solid var(--compass); }
-button.zoom { font-size: 20px; line-height: 20px; min-width: 35px; padding: 5px; }
-#add[aria-pressed=true], #drawPanel [aria-pressed=true], #drawFinish:enabled, #saveMarker { background: var(--accent); color: var(--on-accent); }
+button.icon { display: grid; place-items: center; width: 35px; height: 35px; padding: 0; font-size: 20px; line-height: 1; }
+#tools button.icon { height: auto; align-self: stretch; }
+#drawPanel [aria-pressed=true], #tools [aria-expanded=true], #drawFinish:enabled, #saveMarker { background: var(--accent); color: var(--on-accent); }
 #deleteMarker { color: var(--danger); margin-right: auto; }
-#retrySave { padding: 3px 6px; margin-left: 6px; }
 
 /* Status lines */
 #status, #help, #saveState { position: fixed; left: 16px; }
@@ -95,6 +100,7 @@ button.zoom { font-size: 20px; line-height: 20px; min-width: 35px; padding: 5px;
   #legend { top: 8px; left: 8px; padding: 8px; min-width: 0; }
   .legend-row { font-size: 11px; margin-top: 5px; }
   #compass { width: 75px; height: 75px; right: 7px; top: 8px; }
+  #mapControls { top: 92px; right: 8px; }
   #tools { bottom: 8px; right: 8px; max-width: calc(100% - 16px); }
   #status { bottom: 63px; left: 8px; }
   #help { display: none; }

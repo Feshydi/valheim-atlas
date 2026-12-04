@@ -44,7 +44,7 @@ def scene(snapshot, language=SOURCE):
         'revision': snapshot.revision, 'undo': snapshot.undo, 'redo': snapshot.redo,
         'extent': _extent(drawn.bounds), 'home': drawn.home,
         'land': drawn.land, 'pins': drawn.markers, 'legend': drawn.legend, 'count': drawn.island_count,
-        'areas': snapshot.datasets, 'markers': snapshot.markers, 'customKinds': snapshot.kinds,
+        'areas': snapshot.datasets, 'customKinds': snapshot.kinds,
     }
 
 
@@ -52,8 +52,8 @@ def build_page(shown, live=False, language=SOURCE, theme=theming.DEFAULT):
     """live=True: a server hosts the page and saves what is changed on it; language is the one it
     speaks, theme the colours it starts in (every theme is in the page, to switch to at once).
 
-    Otherwise the page stands alone: personal markers are kept by the browser, and the
-    datasets themselves, which only the editor needs, are left out.
+    Otherwise the page stands alone and only shows the map: the datasets themselves, which only
+    editing needs, are left out.
     """
     said = words(language)
     named = named_kinds(language)
@@ -71,7 +71,7 @@ def build_page(shown, live=False, language=SOURCE, theme=theming.DEFAULT):
             'kindGroups': {said[f'group.{group}']: {kind: named[kind] for kind in kinds} for group, kinds in KIND_GROUPS.items()},
             'biomes': {key: said[f'biome.{key}'] for key in BIOMES if key in LAND_BIOMES},
             # Rules kept here and followed there: the frame of a world with no map, where the label
-            # of a map marker goes by default, and how long the texts typed into the page may be.
+            # of a marker goes by default, and how long the texts typed into the page may be.
             'emptyExtent': _extent(render([], {}, said).bounds), 'labelOffset': DEFAULT_LABEL_OFFSET,
             'limits': {'text': MAX_TEXT, 'kindName': MAX_LABEL, 'kindIcon': MAX_ICON},
             'scene': shown if live else {**shown, 'areas': []},
