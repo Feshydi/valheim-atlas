@@ -16,20 +16,15 @@ The first time, Windows SmartScreen may warn that the program is not signed: cho
 
 To update, replace the exe with the new one. Your maps are kept in `%APPDATA%\ValheimAtlas\worlds` and stay where they are.
 
-## Language and theme
+## Settings
 
-The atlas is in English and Russian. It starts in the language of your system; to change it, press the gear (settings) at the end of the toolbar and pick one under "Language". Missing your language? You can [add it](#languages).
-
-There are three themes: light, dark and old parchment. Pick one under "Theme" in the same settings.
+The gear at the end of the toolbar opens the settings: language, theme and interface scale. The atlas starts in the language of your system. Missing your language? You can [add it](#languages).
 
 ## Worlds
 
-Keep one world in the atlas for each Valheim world you play. The "World" button opens the list:
+Keep one world in the atlas for each Valheim world you play; the "World" button lists them. The atlas starts with the world you opened last.
 
-- Pick a world in the list to open it. The atlas starts with the world you opened last.
-- **New** creates an empty world.
-- **Rename** changes the name of the open world.
-- **Delete** moves the world into the `.deleted` folder inside the worlds folder; move it back to restore it.
+A deleted world is not destroyed: it is moved into the `.deleted` folder inside the worlds folder, and moving it back restores it.
 
 Each world is a folder in `%APPDATA%\ValheimAtlas\worlds` (paste the path into the Explorer address bar to open it). To back up or share a world, copy its folder; to add one, put its folder there.
 
@@ -37,24 +32,15 @@ A world can be open in several windows at once: changes show up in all of them.
 
 ## Moving around
 
-The buttons for the map are in a column on the right, under the compass.
-
-- **Zoom:** the mouse wheel, the `+` and `−` buttons, or the same keys.
-- **Pan:** drag with the left button, or use the arrow keys.
-- **Whole map** (the frame): shows the whole map; the `0` key does the same.
-- **Home** (the house): centres the map on the first "Base" marker.
-- **Filters:** show or hide markers, all at once or by kind, and hide the completed ones.
+Wheel or `+` / `−` to zoom, drag or the arrow keys to pan, `0` for the whole map. **Home** centres the map on the first "Base" marker.
 
 ## Markers
-
-An icon with a caption for a place on an island: a portal, a boss, a chest, a cave to clear.
 
 - **Add:** double-click an island.
 - **Edit or delete:** click the marker.
 - **Move:** drag its icon, onto another island too; drag the caption to move only the caption.
-- **Done:** tick "Completed / cleared" in the marker dialog. The marker is crossed out, and "Hide completed" in "Filters" hides it.
 
-A marker belongs to its island: deleting the island deletes its markers. Markers are saved automatically.
+A marker belongs to its island: deleting the island deletes its markers.
 
 ![A new marker](docs/marker.png)
 
@@ -63,11 +49,11 @@ A marker belongs to its island: deleting the island deletes its markers. Markers
 The "Edit" button opens the tools for drawing the map.
 
 - **Area:** a group of islands, such as one archipelago. Create one before your first island: press "New" at the top of the panel. New islands go into the area selected there.
-- **Island:** pick a biome, type a name if you like, then click along the coastline. Finish with Enter, the "Finish" button, or a click on the first point. The outline is smoothed automatically.
-- **Region:** a patch of another biome inside an island. Click inside the island and outline the patch; whatever goes past the coast is cut off. A Mountains region gets snowy peaks by itself.
-- **Edit:** click an island or a region. Drag a point to move it, click next to the outline to add one, right-click a point to remove it. The biome and the name can be changed here too. Enter saves.
-- **Erase:** click a region to delete it, or an island to delete it with its regions and markers.
-- **Undo / Redo:** Ctrl+Z and Ctrl+Y, or the buttons. While you draw they undo points; otherwise, changes to the map and its markers.
+- **Island:** pick a biome, then click along the coastline. Finish with Enter, the "Finish" button, or a click on the first point.
+- **Region:** a patch of another biome inside an island. Click inside the island and outline the patch; whatever goes past the coast is cut off.
+- **Edit:** click an island or a region. Drag a point to move it, click next to the outline to add one, right-click a point to remove it. Enter saves.
+- **Erase:** click a region, or an island to delete it with its regions and markers.
+- **Undo / Redo:** Ctrl+Z and Ctrl+Y. While you draw they undo points; otherwise, changes to the map and its markers.
 - **Cancel:** Esc drops the outline you are drawing; press it again to put the tool away.
 
 ![Editing the outline of an island](docs/editor.png)
@@ -116,7 +102,7 @@ python map.py --app                     # a window of its own; closing it stops 
 - `kinds.json` holds the marker kinds added to the world;
 - `.lock` is an empty file the atlas locks while it writes a change, so that only one change is written at a time, even by two copies of the atlas.
 
-The worlds folder also holds `.settings.json` (the world opened last and the language) and `.deleted` (deleted worlds). Outside Windows it is `~/.local/share/ValheimAtlas/worlds`; `--data` points the atlas at another one.
+The worlds folder also holds `.settings.json` (the world opened last, the language, the theme and the interface scale) and `.deleted` (deleted worlds). Outside Windows it is `~/.local/share/ValheimAtlas/worlds`; `--data` points the atlas at another one.
 
 New areas are saved as `area_1.json`, `area_2.json` and so on; the area name is inside the file. Datasets written by hand are edited in place and keep all their fields.
 
