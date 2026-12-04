@@ -1,11 +1,12 @@
 <!doctype html>
-<html lang="__LANG__">
+<html lang="__LANG__" data-theme="__THEME__">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <title>{{page.title}}</title>
 <link rel="icon" href="data:image/svg+xml,__ICON__">
 <style>
+__THEMES__
 __STYLE__
 </style>
 </head>
@@ -13,7 +14,7 @@ __STYLE__
 
 <svg id="map" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{{map.label}}">
   <defs>__PATTERNS__</defs>
-  <rect id="waterBase" fill="#b0cbd2"/>
+  <rect id="waterBase" style="fill: var(--ocean)"/>
   <rect id="water" fill="url(#pat-ocean)"/>
   <g id="land"></g>
   <g id="markers"></g>
@@ -30,7 +31,7 @@ __STYLE__
 </details>
 
 <svg id="compass" viewBox="0 0 100 100" aria-label="{{compass.label}}">
-  <g stroke="#36535c" fill="#36535c">
+  <g style="stroke: var(--compass); fill: var(--compass)">
     <path d="M50 17 L42 47 L50 40 L58 47Z"/>
     <path d="M50 40 V80 M20 47 H80" stroke-width="1.5"/>
     <g stroke="none" text-anchor="middle" font-size="13" font-weight="700">
@@ -70,6 +71,7 @@ __STYLE__
   </div>
   <small id="worldHint"></small>
   <label class="row">{{world.language}} <select id="language" aria-label="{{world.language}}"></select></label>
+  <label class="row">{{world.theme}} <select id="theme" aria-label="{{world.theme}}"></select></label>
 </aside>
 
 <div id="problem" class="panel" role="alert" hidden>

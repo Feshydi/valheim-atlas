@@ -83,7 +83,7 @@ class CliTest(TempDirCase):
             self.run_cli('--export', str(target), *args)
             page = target.read_text(encoding='utf-8')
             config = page_config(page)
-            self.assertIn(f'<html lang="{config["language"]}">', page)
+            self.assertIn(f'<html lang="{config["language"]}" data-theme="light">', page)
             self.assertIn(f'<span>{words(config["language"])["biome.meadows"]}</span>', config['scene']['legend'])
             self.assertEqual(config['texts'], words(config['language']))
             return config['language']

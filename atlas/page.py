@@ -9,6 +9,7 @@ from .datasets import DEFAULT_LABEL_OFFSET
 from .i18n import SOURCE, names, words
 from .kinds import MAX_ICON, MAX_LABEL
 from .svg import esc, patterns, render
+from . import theming
 from .validation import MAX_TEXT
 
 WEB = Path(__file__).parent / 'web'
@@ -47,8 +48,9 @@ def scene(snapshot, language=SOURCE):
     }
 
 
-def build_page(shown, live=False, language=SOURCE):
-    """live=True: a server hosts the page and saves what is changed on it; language is the one it speaks.
+def build_page(shown, live=False, language=SOURCE, theme=theming.DEFAULT):
+    """live=True: a server hosts the page and saves what is changed on it; language is the one it
+    speaks, theme the colours it starts in (every theme is in the page, to switch to at once).
 
     Otherwise the page stands alone: personal markers are kept by the browser, and the
     datasets themselves, which only the editor needs, are left out.
@@ -57,12 +59,15 @@ def build_page(shown, live=False, language=SOURCE):
     named = named_kinds(language)
     parts = {
         'LANG': language,
+        'THEME': theme,
+        'THEMES': theming.css(),
         'ICON': quote(_asset('icon.svg')),
         'STYLE': _asset('style.css'),
         'SCRIPT': _asset('app.js'),
         'PATTERNS': patterns(),
         'CONFIG': _script_json({
             'live': live, 'language': language, 'languages': names(), 'texts': said,
+            'theme': theme, 'themes': theming.names(language),
             'kindGroups': {said[f'group.{group}']: {kind: named[kind] for kind in kinds} for group, kinds in KIND_GROUPS.items()},
             'biomes': {key: said[f'biome.{key}'] for key in BIOMES if key in LAND_BIOMES},
             # Rules kept here and followed there: the frame of a world with no map, where the label

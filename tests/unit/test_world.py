@@ -852,6 +852,11 @@ class WorldsTest(TempDirCase):
                 self.worlds.remember(language=bad)
         self.worlds.remember(language='en')
         self.assertEqual(Worlds(self.root).settings(), {'language': 'en', 'world': 'South'})
+        self.worlds.remember(theme='parchment')
+        self.assertEqual(Worlds(self.root).settings(), {'language': 'en', 'world': 'South', 'theme': 'parchment'})
+        for bad in ('nope', 'Dark', '', None, 5, ['dark']):
+            with self.assertRaisesRegex(ValueError, 'Unknown theme', msg=repr(bad)):
+                self.worlds.remember(theme=bad)
         for damaged in ('{broken', '[]', 'null', b'\xff\xfe'):
             self.put('worlds/.settings.json', damaged)
             self.assertEqual(self.worlds.settings(), {}, damaged)

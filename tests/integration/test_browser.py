@@ -33,7 +33,7 @@ SCENARIO = Path(__file__).with_name('browser_scenario.js')
 JS_FUNCTION = re.compile(r'^((?:async )?function (\w+)\(.*\) \{)$', re.M)
 STANDALONE_ONLY = {'isChange', 'storePending'}  # app.js functions that only the exported page calls
 # How many checks each run makes: a check added or removed must be counted here on purpose.
-SERVED_CHECKS, BROKEN_CHECKS, EXPORTED_CHECKS, RUSSIAN_CHECKS = 257, 11, 102, 11
+SERVED_CHECKS, BROKEN_CHECKS, EXPORTED_CHECKS, RUSSIAN_CHECKS = 261, 11, 102, 11
 WORLD = 'Midgard'
 SAVED_MARKER = {'id': 'm_a', 'kind': 'portal', 'label': 'Portal A', 'position': [150, 100], 'done': True, 'note': 'kept'}
 # The markers file of an exported page, and the changes of markers its browser kept: of those only

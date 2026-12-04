@@ -16,9 +16,9 @@ def draw(datasets, added=None, language='en'):
 class SvgTest(unittest.TestCase):
     def test_patterns_exist_for_every_biome(self):
         svg = patterns()
-        for key, biome in BIOMES.items():
+        for key in BIOMES:
             self.assertIn(f'<pattern id="pat-{key}"', svg)
-            self.assertIn(biome.ink, svg)
+            self.assertIn(f'var(--{key}-ink)', svg)
         self.assertEqual((svg.count('<pattern'), svg.count('</pattern>')), (len(BIOMES), len(BIOMES)))
 
     def test_scene_geometry(self):
@@ -61,16 +61,16 @@ class SvgTest(unittest.TestCase):
         land = draw([dataset()]).land
         self.assertIn('<g data-island="i"><title>Island &lt;1&gt;</title>', land)
         self.assertEqual([land.count(f'<g data-region="{i}">') for i in range(3)], [1, 1, 0])
-        self.assertIn(f'<path d="M0 0 L10 0 L10 10Z" fill="{BIOMES["meadows"].fill}"/>', land)
+        self.assertIn(f'<path d="M0 0 L10 0 L10 10Z" style="fill: var(--meadows)"/>', land)
         self.assertIn('fill="url(#pat-meadows)"', land)
         self.assertIn('<g clip-path="url(#clip-0-0)">', land)
-        self.assertIn(f'stroke="{BIOMES["swamp"].ink}" stroke-width="1.7"', land)
+        self.assertIn('style="stroke: var(--swamp-ink)" stroke-width="1.7"', land)
         self.assertIn('fill="url(#pat-swamp)"', land)
 
     def test_drawn_peaks_replace_mountain_texture(self):
         land = draw([dataset()]).land
         self.assertNotIn('url(#pat-mountains)', land)
-        self.assertIn(f'<path d="M-2 6 L1 2 L4 6Z" fill="{BIOMES["mountains"].ink}"/>', land)
+        self.assertIn(f'<path d="M-2 6 L1 2 L4 6Z" style="fill: var(--mountains-ink)"/>', land)
         data = dataset()
         del data['islands'][0]['regions'][0]['peaks']
         self.assertIn('url(#pat-mountains)', draw([data]).land)
@@ -116,8 +116,8 @@ class SvgTest(unittest.TestCase):
         everything['islands'][0]['regions'] = [{'biome': b, 'path': 'M0 0Z'} for b in LAND_BIOMES]
         scene = draw([everything])
         self.assertEqual(names(scene), [words('en')[f'biome.{key}'] for key in BIOMES])
-        for key, biome in BIOMES.items():
-            self.assertIn(f'fill="{biome.fill}"/><rect width="58" height="46" fill="url(#pat-{key})"/>', scene.legend)
+        for key in BIOMES:
+            self.assertIn(f'style="fill: var(--{key})"/><rect width="58" height="46" fill="url(#pat-{key})"/>', scene.legend)
 
     def test_legend_speaks_the_language_it_is_given(self):
         data = dataset()

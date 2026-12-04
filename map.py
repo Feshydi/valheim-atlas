@@ -8,6 +8,7 @@ from pathlib import Path
 from atlas.i18n import DICTIONARIES, pick
 from atlas.page import WEB, build_page, scene
 from atlas.server import serve
+from atlas import theming
 from atlas.world import Worlds
 
 FROZEN = getattr(sys, 'frozen', False)  # running as the built ValheimAtlas.exe
@@ -71,7 +72,8 @@ def main():
             world = worlds.get(args.world or worlds.default())
             language = args.language or pick(worlds.settings().get('language'))
             shown = {'world': world.name, **scene(world.read(), language)}
-            args.export.write_text(build_page(shown, language=language), encoding='utf-8')
+            theme = theming.pick(worlds.settings().get('theme'))
+            args.export.write_text(build_page(shown, language=language, theme=theme), encoding='utf-8')
             return print(args.export.resolve())
         for name in [args.world] if args.world else worlds.names():
             try:

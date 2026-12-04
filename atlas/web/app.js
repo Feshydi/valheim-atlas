@@ -4,8 +4,9 @@
 // kindGroups is {group: {kind: [name, icon]}} for the catalog, biomes is {biome: name}, emptyExtent
 // is the frame of a world with no map, labelOffset is where the label of a map marker goes unless
 // the marker says otherwise, limits are the longest texts the server takes: {text, kindName, kindIcon}.
-// texts is the dictionary of the language the page speaks, language its code, languages {code: name}.
-const { live, kindGroups, biomes, emptyExtent, labelOffset, limits, texts, language, languages } = window.ATLAS;
+// texts is the dictionary of the language the page speaks, language its code, languages {code: name};
+// theme is the id of the theme shown, themes {id: name}.
+const { live, kindGroups, biomes, emptyExtent, labelOffset, limits, texts, language, languages, theme, themes } = window.ATLAS;
 
 // The scene is everything the server tells about the world, and the only source of it:
 //   world, worlds   the name of this world and of every world there is
@@ -178,19 +179,19 @@ function buildMarker(m) {
   const [kindLabel, icon] = kindOf(m.kind);
   const width = clamp(Array.from(m.label).length * 9 + 22, 54, 850);
   const passive = { 'pointer-events': 'none' };
-  const frame = { fill: '#edf0dc', 'stroke-width': 1.4, class: 'marker-hit' };
+  const frame = { 'stroke-width': 1.4, class: 'marker-hit' };
   const body = svgElement('g', { opacity: m.done ? 0.55 : 1 });
   body.append(
-    svgElement('circle', { ...frame, r: 13, stroke: '#536447' }),
+    svgElement('circle', { ...frame, r: 13, style: 'fill: var(--paper); stroke: var(--marker-line)' }),
     svgElement('text', { ...passive, y: 5, 'font-size': 16, 'text-anchor': 'middle' }, icon),
-    svgElement('rect', { ...frame, x: -width / 2, y: 17, width, height: 25, rx: 5, stroke: '#718064', 'stroke-width': 1.1 }),
+    svgElement('rect', { ...frame, x: -width / 2, y: 17, width, height: 25, rx: 5, style: 'fill: var(--paper); stroke: var(--line)', 'stroke-width': 1.1 }),
     svgElement('text', {
-      ...passive, x: 0, y: 34, 'font-size': 14, 'font-weight': 600, fill: '#344b30',
+      ...passive, x: 0, y: 34, 'font-size': 14, 'font-weight': 600, style: 'fill: var(--ink)',
       'text-anchor': 'middle', 'text-decoration': m.done ? 'line-through' : 'none',
     }, m.label),
   );
   if (m.done) {
-    body.append(svgElement('path', { ...passive, d: 'M-10 -10 L10 10 M10 -10 L-10 10', stroke: '#a03939', 'stroke-width': 2.8 }));
+    body.append(svgElement('path', { ...passive, d: 'M-10 -10 L10 10 M10 -10 L-10 10', style: 'stroke: var(--danger)', 'stroke-width': 2.8 }));
   }
   const group = svgElement('g', { class: 'user-marker', 'data-id': m.id, 'data-kind': m.kind });
   group.append(body, svgElement('title', {}, t('marker.title', { label: m.label, kind: kindLabel })));
@@ -589,6 +590,19 @@ async function chooseLanguage(code) {
     location.reload();
   } catch (e) {
     $('#language').value = language;
+    $('#worldHint').classList.add('error');
+    $('#worldHint').textContent = e.message;
+  }
+}
+
+// Every theme is in the page already, so the colours change at once; then the choice is noted.
+async function chooseTheme(id) {
+  const shown = document.documentElement.dataset.theme;
+  document.documentElement.dataset.theme = id;
+  try {
+    await queued(() => postJson('/api/settings', { theme: id }));
+  } catch (e) {
+    document.documentElement.dataset.theme = $('#theme').value = shown;
     $('#worldHint').classList.add('error');
     $('#worldHint').textContent = e.message;
   }
@@ -1208,6 +1222,7 @@ $('#deleteMarker').onclick = deleteEdited;
 $('#draw').hidden = $('#worlds').hidden = !live;
 $('#world').onchange = (e) => openWorld(e.target.value);
 $('#language').onchange = (e) => chooseLanguage(e.target.value);
+$('#theme').onchange = (e) => chooseTheme(e.target.value);
 $('#worldNew').onclick = newWorld;
 $('#worldRename').onclick = renameWorld;
 $('#worldDelete').onclick = deleteWorld;
@@ -1242,6 +1257,8 @@ if (window.innerWidth <= 650) $('#legend').open = false;
 for (const [biome, name] of Object.entries(biomes)) $('#drawBiome').append(new Option(name, biome));
 for (const [code, name] of Object.entries(languages)) $('#language').append(new Option(name, code));
 $('#language').value = language;
+for (const [id, name] of Object.entries(themes)) $('#theme').append(new Option(name, id));
+$('#theme').value = theme;
 $('#drawName').maxLength = nameInput.maxLength = limits.text;
 $('#kindLabel').maxLength = limits.kindName;
 $('#kindIcon').maxLength = limits.kindIcon;

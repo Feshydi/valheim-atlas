@@ -1,31 +1,13 @@
 """Catalogs: biomes and marker kinds. The only place where they are listed.
 
-Their names are in the dictionaries (atlas/locales), under biome.<id>, group.<id> and kind.<id>.
+Their names are in the dictionaries (atlas/locales), under biome.<id>, group.<id> and kind.<id>;
+the colours of a biome are in the themes (atlas/themes), as <id> (the land) and <id>-ink (its pattern).
 """
-from typing import NamedTuple
-
-
-class Biome(NamedTuple):
-    fill: str
-    ink: str
-
-
 OCEAN = 'ocean'
 
-# Dict order is the legend row order.
-BIOMES = {
-    'meadows': Biome('#b5c78b', '#74894f'),
-    'black_forest': Biome('#50764b', '#345638'),
-    'mountains': Biome('#dbe3e4', '#899ba4'),
-    'swamp': Biome('#858b5d', '#50583d'),
-    'plains': Biome('#d9c483', '#a28c47'),
-    'mistlands': Biome('#a7a5b8', '#777589'),
-    'ashlands': Biome('#b17b68', '#743f38'),
-    'deep_north': Biome('#e4ebed', '#9baeb9'),
-    'unknown': Biome('#b5b8ac', '#838c80'),
-    OCEAN: Biome('#b0cbd2', '#698f9e'),
-}
-LAND_BIOMES = BIOMES.keys() - {OCEAN}
+# The order is the legend row order.
+BIOMES = ('meadows', 'black_forest', 'mountains', 'swamp', 'plains', 'mistlands', 'ashlands', 'deep_north', 'unknown', OCEAN)
+LAND_BIOMES = frozenset(BIOMES) - {OCEAN}
 
 # Marker kinds by group: kind -> icon. The groups and their order are those of the kind list.
 KIND_GROUPS = {

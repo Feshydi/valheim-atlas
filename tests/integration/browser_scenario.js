@@ -794,7 +794,7 @@
     const inRegion = ([x, y]) => x > 210 && x < 290 && y > 110 && y < 190;
     check('a mountain region gets snowy peaks inside it', region.peaks.length > 0
       && region.peaks.every(([x, y, w, h]) => inRegion([x, y]) && inRegion([x - w, y + h]) && inRegion([x + w, y + h]))
-      && $(DRAWN + ' [data-region="0"]').innerHTML.includes('fill="#fff"')
+      && $(DRAWN + ' [data-region="0"]').innerHTML.includes('fill: var(--snow)')
       && !$(DRAWN + ' [data-region="0"]').innerHTML.includes('pat-mountains'));
     const big = placePeaks([[0, 0], [5000, 0], [5000, 5000], [0, 5000]]);
     check('a small shape gets no peak, a large one gets them all over', placePeaks([[0, 0], [9, 0], [9, 9]]).length === 0
@@ -1326,6 +1326,25 @@
     await chooseUnknownLanguage();
     check('a language the atlas has no words for is refused with the reason, and the page stays as it is',
       worldHint() === "Unknown language: 'xx'" && $('#language').value === 'en' && $('#worldHint').classList.contains('error'));
+
+    const chooseThemeBySelect = (id) => {
+      if (![...$('#theme').options].some((option) => option.value === id)) $('#theme').append(new Option('?', id));
+      $('#theme').value = id;
+      fire($('#theme'), new Event('change'));
+      return settled();
+    };
+    const sea = () => getComputedStyle(document.body).backgroundColor;
+    const lightSea = sea();
+    check('every theme is offered, the one shown chosen', [...$('#theme').options].map((o) => o.value).join('|') === Object.keys(themes).join('|')
+      && $('#theme').value === 'light' && document.documentElement.dataset.theme === 'light');
+    await chooseThemeBySelect('dark');
+    check('a theme is shown at once, the map included', document.documentElement.dataset.theme === 'dark' && sea() !== lightSea);
+    await chooseThemeBySelect('zz');
+    $('#theme').querySelector('[value="zz"]').remove();
+    check('a theme there is no file of is refused with the reason, and the one shown stays',
+      worldHint() === "Unknown theme: 'zz'" && $('#theme').value === 'dark' && document.documentElement.dataset.theme === 'dark');
+    await chooseThemeBySelect('light');
+    check('the light theme comes back', sea() === lightSea);
 
     state.expectWorld = 'Vanaheim';
     window.prompt = () => ' Vanaheim ';

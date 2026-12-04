@@ -1,21 +1,12 @@
-:root {
-  --ink: #344b30;
-  --line: #718064;
-  --soft-line: #a2ae91;
-  --paper: #edf0dc;
-  --accent: #50764b;
-  --danger: #a03939;
-  --navy: #36535c;
-}
-
+/* Colours are CSS variables, set by the theme (atlas/themes). */
 * { box-sizing: border-box; }
 html, body {
   height: 100%; margin: 0; overflow: hidden;
-  font-family: system-ui, Segoe UI, sans-serif; color: var(--ink); background: #b0cbd2;
+  font-family: system-ui, Segoe UI, sans-serif; color: var(--ink); background: var(--ocean);
 }
 [hidden] { display: none !important; }
 h1 { font-size: 12px; letter-spacing: 1.6px; margin: 0; display: inline; }
-small { font-size: 11px; color: #586b55; }
+small { font-size: 11px; color: var(--muted); }
 
 /* Map */
 #map { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; user-select: none; }
@@ -25,21 +16,21 @@ small { font-size: 11px; color: #586b55; }
 #markerLayer .user-marker:active { cursor: grabbing; }
 .marker-hit { pointer-events: all; }
 #draftShape, #draftPoints { pointer-events: none; fill: none; stroke: var(--accent); vector-effect: non-scaling-stroke; }
-#draftShape { fill: #ffffff55; stroke-width: 2; stroke-dasharray: 6 4; }
+#draftShape { fill: color-mix(in srgb, var(--snow) 33%, transparent); stroke-width: 2; stroke-dasharray: 6 4; }
 #draftPoints { stroke-width: 9; stroke-linecap: round; }
 #compass { position: fixed; right: 17px; top: 15px; width: 100px; height: 100px; pointer-events: none; }
 
 /* Panels */
 .panel {
   position: fixed; z-index: 2; padding: 12px 14px;
-  background: #edf0dcf5; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 3px 14px #304b4020;
+  background: color-mix(in srgb, var(--paper) 96%, transparent); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 3px 14px color-mix(in srgb, var(--shadow) 13%, transparent);
 }
 #legend { top: 14px; left: 14px; max-height: calc(100% - 150px); overflow: auto; min-width: 152px; }
 #legend summary { cursor: pointer; }
 #legend[open] summary { margin-bottom: 4px; }
 #legend small { display: block; }
 .legend-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; white-space: nowrap; }
-.legend-row svg { border: 1px solid #71806488; border-radius: 4px; flex: none; }
+.legend-row svg { border: 1px solid color-mix(in srgb, var(--line) 53%, transparent); border-radius: 4px; flex: none; }
 .legend-row svg.icon { border-color: transparent; }
 .legend-emoji { width: 31px; text-align: center; font-size: 16px; flex: none; }
 #tools { bottom: 14px; right: 14px; display: flex; gap: 5px; flex-wrap: wrap; max-width: calc(100% - 28px); padding: 7px; }
@@ -53,7 +44,7 @@ small { font-size: 11px; color: #586b55; }
 .side .row select { flex: 2; min-width: 0; }
 .side label.row { align-items: center; font-size: 13px; }
 .side select, .side input {
-  padding: 6px; border: 1px solid var(--soft-line); border-radius: 6px; background: white; font-size: 13px;
+  padding: 6px; border: 1px solid var(--soft-line); border-radius: 6px; background: var(--field); color: var(--ink); font-size: 13px;
 }
 .side small.error { color: var(--danger); }
 #problem { top: 50%; left: 50%; transform: translate(-50%, -50%); max-width: min(560px, calc(100% - 28px)); }
@@ -61,24 +52,24 @@ small { font-size: 11px; color: #586b55; }
 
 /* Buttons */
 button {
-  border: 1px solid var(--soft-line); background: #f8faef; color: var(--ink);
+  border: 1px solid var(--soft-line); background: var(--button); color: var(--ink);
   border-radius: 6px; padding: 8px 11px; font-size: 13px; cursor: pointer;
 }
-button:hover:enabled { background: #dae3c5; }
+button:hover:enabled { background: var(--button-hover); }
 button:disabled { opacity: .45; cursor: default; }
-button:focus-visible { outline: 2px solid var(--navy); }
+button:focus-visible { outline: 2px solid var(--compass); }
 button.zoom { font-size: 20px; line-height: 20px; min-width: 35px; padding: 5px; }
-#add[aria-pressed=true], #drawPanel [aria-pressed=true], #drawFinish:enabled, #saveMarker { background: var(--accent); color: white; }
+#add[aria-pressed=true], #drawPanel [aria-pressed=true], #drawFinish:enabled, #saveMarker { background: var(--accent); color: var(--on-accent); }
 #deleteMarker { color: var(--danger); margin-right: auto; }
 #retrySave { padding: 3px 6px; margin-left: 6px; }
 
 /* Status lines */
 #status, #help, #saveState { position: fixed; left: 16px; }
-#status { bottom: 15px; font-size: 12px; background: #edf0dce8; border-radius: 5px; padding: 5px 8px; pointer-events: none; }
-#help { bottom: 50px; font-size: 11px; color: var(--navy); pointer-events: none; }
+#status { bottom: 15px; font-size: 12px; background: color-mix(in srgb, var(--paper) 91%, transparent); border-radius: 5px; padding: 5px 8px; pointer-events: none; }
+#help { bottom: 50px; font-size: 11px; color: var(--compass); pointer-events: none; }
 #saveState {
   bottom: 80px; z-index: 2; font-size: 12px; max-width: min(400px, 80vw);
-  background: #edf0dcee; padding: 5px 8px; border-radius: 5px;
+  background: color-mix(in srgb, var(--paper) 93%, transparent); padding: 5px 8px; border-radius: 5px;
 }
 #saveState.error { color: var(--danger); }
 
@@ -86,14 +77,14 @@ button.zoom { font-size: 20px; line-height: 20px; min-width: 35px; padding: 5px;
 #markerDialog {
   width: min(410px, calc(100% - 28px)); padding: 20px;
   border: 1px solid var(--line); border-radius: 12px; background: var(--paper); color: var(--ink);
-  box-shadow: 0 12px 45px #263e3060;
+  box-shadow: 0 12px 45px color-mix(in srgb, var(--shadow) 38%, transparent);
 }
-#markerDialog::backdrop { background: #263e3066; }
+#markerDialog::backdrop { background: color-mix(in srgb, var(--shadow) 40%, transparent); }
 #markerDialog h2 { margin: 0 0 14px; font-size: 19px; }
 #markerDialog label { display: block; font-size: 13px; margin: 12px 0 5px; }
 #markerDialog select, #markerDialog input[type=text] {
   width: 100%; padding: 10px; border: 1px solid var(--soft-line); border-radius: 6px;
-  color: var(--ink); background: #fbfcf4; font: inherit;
+  color: var(--ink); background: var(--field); font: inherit;
 }
 #newKind { display: flex; gap: 8px; margin-top: 8px; }
 #dialogError { display: block; color: var(--danger); margin-top: 6px; }

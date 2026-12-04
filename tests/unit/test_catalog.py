@@ -9,10 +9,9 @@ from atlas.validation import marker_kind
 
 class CatalogTest(unittest.TestCase):
     def test_kinds_and_biomes_are_consistent(self):
-        self.assertEqual(LAND_BIOMES, BIOMES.keys() - {OCEAN})
-        self.assertEqual(list(BIOMES)[-1], OCEAN)  # the ocean is the last legend row
-        for biome in BIOMES.values():
-            self.assertRegex(biome.fill + biome.ink, r'^(#[0-9a-f]{6}){2}$')
+        self.assertEqual(LAND_BIOMES, set(BIOMES) - {OCEAN})
+        self.assertEqual(len(set(BIOMES)), len(BIOMES))
+        self.assertEqual(BIOMES[-1], OCEAN)  # the ocean is the last legend row
 
     def test_every_kind_is_listed_once_with_an_icon(self):
         self.assertEqual(list(KIND_GROUPS), ['places', 'dungeons', 'ores', 'wood', 'plants', 'creatures'])

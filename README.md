@@ -16,9 +16,11 @@ The first time, Windows SmartScreen may warn that the program is not signed: cho
 
 To update, replace the exe with the new one. Your maps are kept in `%APPDATA%\ValheimAtlas\worlds` and stay where they are.
 
-## Language
+## Language and theme
 
 The atlas is in English and Russian. It starts in the language of your system; to change it, open "World" and pick one under "Language". Missing your language? You can [add it](#languages).
+
+There are three themes: light, dark and old parchment. Pick one under "Theme" in the same panel.
 
 ## Worlds
 
@@ -137,6 +139,17 @@ Nothing else changes: the new language appears in the list at once, and on a sys
 
 The command line (`--check`, errors on start) speaks English only.
 
+## Themes
+
+Every colour of the atlas, of the page and of the map alike, comes from a theme: `atlas/themes/<id>.json`, one per theme, with its `name` in each language, its `scheme` (`light` or `dark`, for the browser's own controls) and its `colors`, each of which becomes a CSS variable. The light theme (`light.json`) is the source.
+
+To add a theme:
+
+1. Copy `light.json` to `<id>.json`.
+2. Change the colours and the name. A language the name is missing in shows it in English.
+3. Run the tests: they check that every theme has exactly the colours of `light.json`.
+4. Open a pull request with the new file.
+
 ## Data format (version 1)
 
 One file is one dataset: a group of islands sharing a coordinate origin.
@@ -251,9 +264,11 @@ The filter panel and the legend list only the kinds that are on the map.
 map.py               # entry point: argument parsing
 build.bat            # builds dist\ValheimAtlas.exe with PyInstaller
 atlas/
-  catalog.py         # catalogs: biomes, colours, marker kinds
+  catalog.py         # catalogs: biomes, marker kinds
   i18n.py            # languages: picking one, putting messages in words
   locales/           # the dictionaries, en.json and one file per other language
+  theming.py         # themes: their names and the CSS variables of their colours
+  themes/            # the themes, light.json and one file per other theme
   validation.py      # shared checks for numbers, coordinates, text, outlines
   datasets.py        # what a dataset must look like
   markers.py         # what the list of personal markers must look like
@@ -272,7 +287,7 @@ tests/
   integration/       # the server over HTTP, the command line, the page in a browser
 ```
 
-All geography lives in JSON. Colours, patterns, icons and controls live in the `atlas/` package; a new biome or marker kind is added in `atlas/catalog.py`, its pattern or icon in `atlas/svg.py`, and its name (`biome.<id>` or `kind.<id>`) in every dictionary.
+All geography lives in JSON. Colours, patterns, icons and controls live in the `atlas/` package; a new biome or marker kind is added in `atlas/catalog.py`, its pattern or icon in `atlas/svg.py`, its name (`biome.<id>` or `kind.<id>`) in every dictionary, and the colours of a biome (`<id>` and `<id>-ink`) in every theme.
 
 ## Tests
 
@@ -286,7 +301,7 @@ Browser tests need Chrome, Chromium or Edge; without one they are skipped and th
 
 ## Contributing
 
-Pull requests are welcome: new languages, fixes, new features. For a bigger change, open an issue first so we can agree on it before you spend time on it. Run `python -m unittest` before sending.
+Pull requests are welcome: new languages, themes, fixes, new features. For a bigger change, open an issue first so we can agree on it before you spend time on it. Run `python -m unittest` before sending.
 
 ## License
 

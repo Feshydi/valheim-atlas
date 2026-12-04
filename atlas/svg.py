@@ -5,9 +5,11 @@ from typing import NamedTuple
 from .catalog import BIOMES, OCEAN
 from .datasets import DEFAULT_LABEL_OFFSET
 
-PAPER = '#edf0dc'
-LINE = '#536447'
-COAST = '#647f6a'
+
+
+def paint(fill=None, stroke=None):
+    """A style of theme colours: each is the name of a CSS variable the theme sets (atlas/themes)."""
+    return 'style="' + '; '.join(f'{prop}: var(--{name})' for prop, name in (('fill', fill), ('stroke', stroke)) if name) + '"'
 
 
 class Scene(NamedTuple):
@@ -38,15 +40,15 @@ _STROKE_PATTERNS = {
 
 def patterns():
     def ink(biome):
-        return BIOMES[biome].ink
+        return f'{biome}-ink'
 
     custom = [
-        f'<pattern id="pat-ocean" width="46" height="35" patternUnits="userSpaceOnUse"><path d="M3 16 q7 -5 15 0 t15 0" fill="none" stroke="{ink(OCEAN)}" stroke-width="1.2" opacity=".27"/></pattern>',
-        f'<pattern id="pat-meadows" width="63" height="57" patternUnits="userSpaceOnUse"><path d="M18 28 l-5 -7 M24 28 v-11 M30 28 l5 -7 M47 51 l-4 -5 M52 51 v-8 M57 51 l4 -5" fill="none" stroke="{ink("meadows")}" stroke-width="1.8" stroke-linecap="round" opacity=".75"/></pattern>',
-        f'<pattern id="pat-black_forest" width="65" height="76" patternUnits="userSpaceOnUse"><g fill="{ink("black_forest")}" opacity=".85"><path d="M27 12 L17 28 H22 L14 41 H40 L32 28 H37Z M25 40 H29 V47 H25Z"/><path d="M55 49 L48 60 H51 L46 69 H64 L59 60 H62Z M54 68 H57 V73 H54Z"/></g></pattern>',
+        f'<pattern id="pat-ocean" width="46" height="35" patternUnits="userSpaceOnUse"><path d="M3 16 q7 -5 15 0 t15 0" fill="none" {paint(stroke=ink(OCEAN))} stroke-width="1.2" opacity=".27"/></pattern>',
+        f'<pattern id="pat-meadows" width="63" height="57" patternUnits="userSpaceOnUse"><path d="M18 28 l-5 -7 M24 28 v-11 M30 28 l5 -7 M47 51 l-4 -5 M52 51 v-8 M57 51 l4 -5" fill="none" {paint(stroke=ink("meadows"))} stroke-width="1.8" stroke-linecap="round" opacity=".75"/></pattern>',
+        f'<pattern id="pat-black_forest" width="65" height="76" patternUnits="userSpaceOnUse"><g {paint(fill=ink("black_forest"))} opacity=".85"><path d="M27 12 L17 28 H22 L14 41 H40 L32 28 H37Z M25 40 H29 V47 H25Z"/><path d="M55 49 L48 60 H51 L46 69 H64 L59 60 H62Z M54 68 H57 V73 H54Z"/></g></pattern>',
     ]
     strokes = [
-        f'<pattern id="pat-{biome}" width="48" height="48" patternUnits="userSpaceOnUse"><path d="{d}" stroke="{ink(biome)}" stroke-width="2" opacity=".65" fill="none" stroke-linecap="round"/></pattern>'
+        f'<pattern id="pat-{biome}" width="48" height="48" patternUnits="userSpaceOnUse"><path d="{d}" {paint(stroke=ink(biome))} stroke-width="2" opacity=".65" fill="none" stroke-linecap="round"/></pattern>'
         for biome, d in _STROKE_PATTERNS.items()
     ]
     return '\n'.join(custom) + ''.join(strokes)
@@ -55,20 +57,20 @@ def patterns():
 # ---------- Land ----------
 
 def _fill(path, biome, texture=True):
-    plain = f'<path d="{path}" fill="{BIOMES[biome].fill}"/>'
+    plain = f'<path d="{path}" {paint(fill=biome)}/>'
     return plain + (f'<path d="{path}" fill="url(#pat-{biome})"/>' if texture else '')
 
 
 def _peak(x, y, w, h):
-    return (f'<path d="M{x-w} {y+h} L{x} {y} L{x+w} {y+h}Z" fill="{BIOMES["mountains"].ink}"/>'
-            f'<path d="M{x-w*.45} {y+h*.45} L{x} {y} L{x+w*.45} {y+h*.45} L{x+2} {y+h*.36} L{x-7} {y+h*.56}Z" fill="#fff"/>')
+    return (f'<path d="M{x-w} {y+h} L{x} {y} L{x+w} {y+h}Z" {paint(fill="mountains-ink")}/>'
+            f'<path d="M{x-w*.45} {y+h*.45} L{x} {y} L{x+w*.45} {y+h*.45} L{x+2} {y+h*.36} L{x-7} {y+h*.56}Z" {paint(fill="snow")}/>')
 
 
 def _region(index, region):
     path, biome, peaks = esc(region['path']), region['biome'], region.get('peaks', [])
     # Drawn peaks replace the default pattern.
     return (f'<g data-region="{index}">' + _fill(path, biome, texture=not peaks)
-            + f'<path d="{path}" fill="none" stroke="{BIOMES[biome].ink}" stroke-width="1.7" stroke-dasharray="5 4"/>'
+            + f'<path d="{path}" fill="none" {paint(stroke=f"{biome}-ink")} stroke-width="1.7" stroke-dasharray="5 4"/>'
             + ''.join(_peak(*p) for p in peaks) + '</g>')
 
 
@@ -78,7 +80,7 @@ def _island(island, clip_id):
     return (f'<g data-island="{esc(island["id"])}"><title>{esc(island.get("name", island["id"]))}</title>'
             f'<clipPath id="{clip_id}"><path d="{outline}"/></clipPath>'
             f'{_fill(outline, island["biome"])}<g clip-path="url(#{clip_id})">{regions}</g>'
-            f'<path d="{outline}" fill="none" stroke="{COAST}" stroke-width="2.8" stroke-dasharray="8 5"/></g>')
+            f'<path d="{outline}" fill="none" {paint(stroke="coast")} stroke-width="2.8" stroke-dasharray="8 5"/></g>')
 
 
 # ---------- Dataset markers ----------
@@ -92,7 +94,7 @@ _ICONS = {
     'outpost': '<path d="M-11 10 V-3 L0 -13 L11 -3 V10Z" fill="#c49a63" stroke="#74583e" stroke-width="2"/>',
     'dock': '<path d="M0 -12 V10 M-9 0 Q-9 12 0 12 Q9 12 9 0 M-5 -5 H5" fill="none" stroke="#36535c" stroke-width="3"/>',
 }
-_DEFAULT_ICON = f'<circle r="8" fill="{PAPER}" stroke="{LINE}" stroke-width="2"/><circle r="3" fill="{LINE}"/>'
+_DEFAULT_ICON = f'<circle r="8" {paint("paper", "marker-line")} stroke-width="2"/><circle r="3" {paint("marker-line")}/>'
 
 
 def _icon(kind, kinds):
@@ -100,7 +102,7 @@ def _icon(kind, kinds):
     if kind in _ICONS:
         return _ICONS[kind]
     if kind in kinds:
-        return (f'<circle r="13" fill="{PAPER}" stroke="{LINE}" stroke-width="1.4"/>'
+        return (f'<circle r="13" {paint("paper", "marker-line")} stroke-width="1.4"/>'
                 f'<text y="5.5" font-size="16" text-anchor="middle">{esc(kinds[kind][1])}</text>')
     return _DEFAULT_ICON
 
@@ -112,10 +114,10 @@ def _marker(marker, kinds):
     label, kind = esc(marker['label']), marker['kind']
     width = max(66, len(marker['label']) * 10.1 + 30)
     return (f'<g class="marker" data-kind="{esc(kind)}" data-marker="{esc(marker["id"])}"><title>{label}</title>'
-            f'<path d="M{x} {y} L{lx} {ly}" stroke="{LINE}" stroke-width="1.5" fill="none"/>'
+            f'<path d="M{x} {y} L{lx} {ly}" {paint(stroke="marker-line")} stroke-width="1.5" fill="none"/>'
             f'<g transform="translate({x} {y})">{_icon(kind, kinds)}</g>'
-            f'<rect x="{lx-width/2}" y="{ly-16}" width="{width}" height="32" rx="6" fill="{PAPER}" stroke="#718064" stroke-width="1.3"/>'
-            f'<text x="{lx}" y="{ly+5.5}" text-anchor="middle" font-size="17" font-weight="600" fill="#344b30">{label}</text></g>')
+            f'<rect x="{lx-width/2}" y="{ly-16}" width="{width}" height="32" rx="6" {paint("paper", "line")} stroke-width="1.3"/>'
+            f'<text x="{lx}" y="{ly+5.5}" text-anchor="middle" font-size="17" font-weight="600" {paint("ink")}>{label}</text></g>')
 
 
 # ---------- Legend ----------
@@ -131,9 +133,9 @@ def _legend(biomes, used, kinds, words):
     """
     rows = [
         _legend_row('<svg width="29" height="23" viewBox="0 0 58 46" aria-hidden="true">'
-                    f'<rect width="58" height="46" fill="{biome.fill}"/>'
+                    f'<rect width="58" height="46" {paint(key)}/>'
                     f'<rect width="58" height="46" fill="url(#pat-{key})"/></svg>', words[f'biome.{key}'])
-        for key, biome in BIOMES.items() if key in biomes]
+        for key in BIOMES if key in biomes]
     icons = [(_icon(kind, kinds), name) for kind, (name, _) in kinds.items() if kind in used]
     if used - kinds.keys():
         icons.append((_DEFAULT_ICON, words['legend.other']))

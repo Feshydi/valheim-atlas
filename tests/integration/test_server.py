@@ -521,7 +521,7 @@ class LanguageTest(ServerCase):
         for accept, language in ((RU, 'ru'), ('ru', 'ru'), ('de, ru;q=0.5', 'ru'), ('de, fr', 'en'), ('en-GB, ru', 'en'), ('', 'en'), (None, 'en')):
             text, config = self.page(**({} if accept is None else {'Accept_Language': accept}))
             said = words(language)
-            self.assertIn(f'<html lang="{language}">', text, accept)
+            self.assertIn(f'<html lang="{language}" data-theme="light">', text, accept)
             self.assertIn(f'<button id="fit">{said["tools.fit"]}</button>', text, accept)
             self.assertIn(f'<span>{said["biome.meadows"]}</span>', config['scene']['legend'], accept)
             self.assertEqual((config['language'], config['texts']), (language, said), accept)
@@ -569,12 +569,26 @@ class LanguageTest(ServerCase):
         for headers in ({}, {'Accept_Language': 'en'}, {'Accept_Language': RU}):
             text, config = self.page(**headers)
             self.assertEqual((config['language'], config['scene']['world']), ('ru', 'South'), headers)
-            self.assertIn('<html lang="ru">', text)
+            self.assertIn('<html lang="ru" data-theme="light">', text)
         self.assertEqual(self.settings('xx'), (400, {'error': say(Problem('error.language', value="'xx'"), 'ru')}))
         self.assertEqual(self.settings('en', Accept_Language=RU), (200, {}))
         self.assertEqual(self.page(Accept_Language=RU)[1]['language'], 'en')
         with AtlasServer(0, self.root) as restarted:
             self.assertEqual(restarted.worlds.settings(), {'world': 'South', 'language': 'en'})
+
+    def test_the_theme_chosen_is_kept_for_every_page_and_an_unknown_one_is_refused(self):
+        self.assertEqual(self.post('/api/settings', {'theme': 'dark'}), (200, {}))
+        text, config = self.page()
+        self.assertIn('data-theme="dark"', text)
+        self.assertIn(':root[data-theme="parchment"]', text)  # every theme is in the page, to switch to at once
+        self.assertEqual((config['theme'], list(config['themes'])), ('dark', ['light', 'dark', 'parchment']))
+        before = tree(self.root)
+        for bad in ('nope', None, 5):
+            code, reply = self.post('/api/settings', {'theme': bad})
+            self.assertEqual((code, reply.keys()), (400, {'error'}), bad)
+        self.assertEqual(tree(self.root), before)
+        self.assertEqual(self.post('/api/settings', {'theme': 'light', 'language': 'ru'}), (200, {}))
+        self.assertEqual(self.page()[1]['theme'], 'light')
 
     def test_a_language_there_is_no_dictionary_of_is_refused_and_changes_nothing(self):
         self.assertEqual(self.settings('ru')[0], 200)

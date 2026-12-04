@@ -16,6 +16,7 @@ from .datasets import validate_dataset
 from .i18n import Problem, known
 from .kinds import PREFIX, number_of, validate_kind, validate_kinds
 from .markers import validate_markers
+from . import theming
 from .storage import MAX_FILE, encode, locked, read_json, write_bytes, write_json
 from .validation import SCHEMA_VERSION, claim_id, field, schema, text
 
@@ -372,9 +373,11 @@ class Worlds:
         return found if isinstance(found, dict) else {}
 
     def remember(self, **notes):
-        """Note the world shown last (world=) or the language chosen (language=)."""
+        """Note the world shown last (world=), the language chosen (language=) or the theme (theme=)."""
         if 'language' in notes and not known(notes['language']):
             raise Problem('error.language', value=repr(notes['language']))
+        if 'theme' in notes and not theming.known(notes['theme']):
+            raise Problem('error.theme', value=repr(notes['theme']))
         settings = self.settings()
         # The world that would be shown anyway needs no note: a new folder of worlds stays as it was.
         if any({**settings, 'world': self.default()}.get(key) != value for key, value in notes.items()):
