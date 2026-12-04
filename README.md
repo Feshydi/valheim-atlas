@@ -18,7 +18,7 @@ To update, replace the exe with the new one. Your maps are kept in `%APPDATA%\Va
 
 ## Language
 
-The atlas is in English and Russian. It starts in the language of your system; to change it, open "World" and pick one under "Language".
+The atlas is in English and Russian. It starts in the language of your system; to change it, open "World" and pick one under "Language". Missing your language? You can [add it](#languages).
 
 ## Worlds
 
@@ -131,8 +131,9 @@ To add a language:
 1. Copy `en.json` to `<code>.json`, where `<code>` is the two-letter code of the language as a browser asks for it (`de`, `fr`, `pl`, …).
 2. Translate the texts. Keep the keys, and keep every `{name}` placeholder of a text.
 3. Run the tests: they check that every dictionary has exactly the keys of `en.json`, with the same placeholders.
+4. Open a pull request with the new file.
 
-Nothing else changes: the new language appears in the list at once, and on a system set to that language the atlas starts in it. A README in the language can sit next to this one as `README.<code>.md`.
+Nothing else changes: the new language appears in the list at once, and on a system set to that language the atlas starts in it. To translate the README too, add `README.<code>.md` and a link to it in the language line at the top of every README.
 
 The command line (`--check`, errors on start) speaks English only.
 
@@ -282,3 +283,11 @@ python -m unittest
 No extra packages are needed. Unit tests check each `atlas/` module in isolation. Integration tests start a real server, run `map.py` with arguments, and open the page in a headless browser, where the `tests/integration/browser_scenario.js` scenario acts as a user: zoom, dragging, markers, filters, drawing, saving, and changes arriving from another page.
 
 Browser tests need Chrome, Chromium or Edge; without one they are skipped and the rest still run. A new `function name(...)` declaration in `app.js` that the scenario never calls fails the test; arrow functions are not tracked.
+
+## Contributing
+
+Pull requests are welcome: new languages, fixes, new features. For a bigger change, open an issue first so we can agree on it before you spend time on it. Run `python -m unittest` before sending.
+
+## License
+
+[MIT](LICENSE). Contributions are accepted under the same license.
